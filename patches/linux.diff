@@ -115,10 +115,10 @@ index 1ab2c4be3b66..19a21fcce7a0 100644
  obj-$(CONFIG_TEST_LKM) += test_module.o
 diff --git a/lib/jove.c b/lib/jove.c
 new file mode 100644
-index 000000000000..113855d7368e
+index 000000000000..3d007ac47e47
 --- /dev/null
 +++ b/lib/jove.c
-@@ -0,0 +1,661 @@
+@@ -0,0 +1,671 @@
 +#include <linux/list.h>
 +#include <linux/hashtable.h>
 +#include <linux/string.h>
@@ -141,6 +141,7 @@ index 000000000000..113855d7368e
 +#include <linux/types.h>
 +#include <asm/ucontext.h>
 +#include <linux/fs.h>
++#include <asm-generic/ticket_spinlock.h>
 +
 +#if defined(__x86_64__)
 +#include <asm/fpu/xstate.h>
@@ -177,15 +178,19 @@ index 000000000000..113855d7368e
 +};
 +
 +#if defined(_____T) || \
-+    defined(_____C)
++    defined(_____C) || \
++    defined(_____F)
 +#error
 +#endif
 +
 +#define _____T(NAME) do { NAME ______x;(void)______x; } while (0);
 +#define _____C(NAME) do { (void)(NAME); } while (0);
++#define _____F(NAME) do { (void)(&(NAME)); } while (0);
 +
 +static __used void ____copyme_jove(void **p)
 +{
++    static DEFINE_RAW_SPINLOCK(___lck);
++
 +#if defined(__x86_64__)
 +    _____T(union fpregs_state)
 +#elif defined(__i386__)
@@ -227,6 +232,7 @@ index 000000000000..113855d7368e
 +#ifdef __mips__
 +    _____T(old_time32_t)
 +#endif
++    _____T(raw_spinlock_t)
 +
 +    _____C(PROT_READ)
 +    _____C(PROT_WRITE)
@@ -420,8 +426,12 @@ index 000000000000..113855d7368e
 +    _____C(SIG_UNBLOCK)
 +    _____C(SIG_SETMASK)
 +
++    _____F(ticket_spin_lock)
++    _____F(ticket_spin_unlock)
++
 +#undef _____T
 +#undef _____C
++#undef _____F
 +
 +#if 0
 +	(void)&strlen;
