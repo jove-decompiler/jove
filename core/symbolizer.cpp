@@ -7,6 +7,8 @@
 #include <boost/format.hpp>
 #include <boost/algorithm/string.hpp>
 
+#include "jove/assert.h"
+
 namespace fs = boost::filesystem;
 namespace obj = llvm::object;
 
@@ -37,7 +39,7 @@ std::string symbolizer_base_t<MT, MinSize>::addr2line(
   auto &x = state.for_binary(b);
 
   const auto &omap = x.cb.second.omap;
-  const auto &amap = x.cb.second.omap;
+  const auto &amap = x.cb.second.amap;
   auto ait = intvl_map_find(amap, Addr);
 
   auto do_addr2line = [&](void) -> std::pair<bool, std::string> {
@@ -146,16 +148,16 @@ std::string symbolizer_base_t<MT, MinSize>::addr2line(
       return A2LOutput;
   }
 
-  obj::SectionedAddress TheSectionedAddress;
-  if (ait == amap.end()) {
-    TheSectionedAddress = {Addr, llvm::object::SectionedAddress::UndefSection};
-  } else {
-    const unsigned idx = (*ait).second;
-    auto &section = x.cb.second.svec[idx];
-    TheSectionedAddress = {Addr, section.original_index()};
-  }
-
   llvm::Expected<llvm::DILineInfo> LineInfoOrErr = ({
+    obj::SectionedAddress TheSectionedAddress;
+    if (ait == amap.end()) {
+      TheSectionedAddress = {Addr, llvm::object::SectionedAddress::UndefSection};
+    } else {
+      const unsigned idx = (*ait).second;
+      auto &section = x.cb.second.svec[idx];
+      TheSectionedAddress = {Addr, section.original_index()};
+    }
+
     /* NOTE: LLVMSymbolizer is not thread-safe (it caches binaries). */
     std::unique_lock<std::mutex> lck(mtx);
     Symbolizer->symbolizeCode(b.path_str(), TheSectionedAddress);
@@ -214,8 +216,22 @@ std::string symbolizer_base_t<MT, MinSize>::addr2line(
       nm = shortnm.c_str();
     }
 
-    const unsigned idx = (*ait).second;
-    auto &section = x.cb.second.svec[idx];
+    const auto off = B::cached::offset_of_va(x.cb, Addr);
+    auto &section = x.cb.second.svec[(*ait).second];
+
+#ifndef NDEBUG
+    {
+      auto oit = intvl_map_find(omap, off);
+      auto &osection = x.cb.second.svec[(*oit).second];
+
+      aassert_msg((*oit).second == (*ait).second, [&](void) -> std::string {
+        return std::to_string((*oit).second) + ", " +
+               std::to_string((*ait).second);
+      });
+      aassert((Addr - section.addr()) == (Addr - osection.addr()));
+    }
+#endif
+
     return nm +
          ('[' + std::string(section.Name) + '+')
          + taddr2str(Addr - section.addr(), false) + ']';
