@@ -100,7 +100,7 @@ runtime_so_ldflags = -nostdlib \
                      -init _jove_rt_init \
                      $($(1)_RUNTIME_SO_LDFLAGS) \
                      --push-state \
-                     --as-needed $($(1)_LIBGCC) \
+                     --as-needed $(shell clang --target=$($(1)_TRIPLE) -print-libgcc-file-name) \
                      --pop-state \
                      --exclude-libs ALL \
                      -shared
