@@ -840,10 +840,9 @@ struct function_analysis_t {
     return AddCaller<MT, MinSize>(caller);
   }
 
-  template <bool MT, bool MinSize, class _ExecutionPolicy>
+  template <bool MT, bool MinSize>
   void
-  ForEachCaller(_ExecutionPolicy &&__exec,
-                std::function<void(const caller_t &)> proc) const noexcept {
+  ForEachCaller(std::function<void(const caller_t &)> proc) const noexcept {
     using OurCallers_t = Callers_t<MT, MinSize>;
 
     if (void *const p = pCallers.load(MT ? boost::memory_order_acquire
@@ -857,7 +856,7 @@ struct function_analysis_t {
       assert(TheMinSize == MinSize);
 
       const OurCallers_t &Callers = *reinterpret_cast<OurCallers_t *>(p_addr);
-      Callers.ForEach(std::forward<_ExecutionPolicy>(__exec), proc);
+      Callers.ForEach(proc);
     }
   }
 
@@ -865,7 +864,7 @@ struct function_analysis_t {
   void
   ForEachCaller(const jv_base_t<MT, MinSize> &,
                 std::function<void(const caller_t &)> proc) const noexcept {
-    ForEachCaller<MT, MinSize>(std::execution::seq, proc);
+    ForEachCaller<MT, MinSize>(proc);
   }
 
   template <bool MT, bool MinSize>

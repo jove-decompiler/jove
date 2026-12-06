@@ -15,6 +15,9 @@
 #include "autoreap.h"
 #include "loop.h"
 
+#include <tbb/parallel_for_each.h>
+#include <tbb/parallel_invoke.h>
+
 #include <boost/filesystem.hpp>
 #include <boost/algorithm/string/predicate.hpp>
 

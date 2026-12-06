@@ -62,17 +62,11 @@ struct PossiblyConcurrentNodeOrFlatSet_t {
       PossiblyConcurrentNodeOrFlatSet_t<MT2, Node, T> &&other) noexcept
       : set(std::move(other.set)) {}
 
-  template <class _ExecutionPolicy>
-  void ForEach(_ExecutionPolicy &&__exec,
-               std::function<void(const T &)> proc) const {
+  void ForEach(std::function<void(const T &)> proc) const {
     if constexpr (MT)
-      set.cvisit_all(std::forward<_ExecutionPolicy>(__exec), proc);
+      set.cvisit_all(proc);
     else
       std::for_each(set.cbegin(), set.cend(), proc);
-  }
-
-  void ForEach(std::function<void(const T &)> proc) const {
-    ForEach(std::execution::seq, proc);
   }
 
   // returns false iff proc ever returns false

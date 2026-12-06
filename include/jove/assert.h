@@ -5,6 +5,7 @@
 #include <stdexcept>
 #include <cassert>
 #include <algorithm>
+#include <string>
 
 #include <boost/preprocessor/stringize.hpp>
 

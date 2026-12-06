@@ -1,6 +1,9 @@
 #include "explore.h"
 #include "B.h"
 
+#include <tbb/parallel_for_each.h>
+#include <tbb/parallel_invoke.h>
+
 namespace jove {
 
 template <bool MT, bool MinSize>

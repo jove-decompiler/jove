@@ -96,7 +96,7 @@ void analyzer_t<MT, MinSize>::examine_callers(void) {
         if (auto MaybeDynTargets = bbprop.getDynamicTargets(jv)) {
           auto &DynTargets = *MaybeDynTargets;
 
-          DynTargets.ForEach(maybe_par_unseq, [&](const dynamic_target_t &X) {
+          DynTargets.ForEach([&](const dynamic_target_t &X) {
             assert(TermAddr);
 
             function_t &callee = function_of_target(X, jv);
@@ -174,7 +174,7 @@ void analyzer_t<MT, MinSize>::identify_ABIs(void) {
 
     if (DynTargets.AnyOf(
             [&](const dynamic_target_t &X) { return X.first != BIdx; }))
-      DynTargets.ForEach(maybe_par_unseq, [&](const dynamic_target_t &X) {
+      DynTargets.ForEach([&](const dynamic_target_t &X) {
         function_of_target(X, jv).Analysis.SetABI();
       });
   });
