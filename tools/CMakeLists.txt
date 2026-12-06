@@ -1,4 +1,3 @@
-option(JOVE_MULTI_THREADED "Multiple threads" ON)
 option(JOVE_STATIC_BUILD "Building with -static" OFF)
 option(JOVE_SANITIZE_THREAD "Building with -fsanitize=thread" OFF)
 
@@ -58,11 +57,11 @@ set(JOVE_TOOL_FLAGS
 
   "-DBOOST_ICL_USE_STATIC_BOUNDED_INTERVALS"
   "-DBOOST_UNORDERED_DISABLE_REENTRANCY_CHECK"
-  # "-DBOOST_ENABLE_ASSERT_HANDLER"
+# "-DBOOST_ENABLE_ASSERT_HANDLER"
   "-DBOOST_STACKTRACE_LINK"
 
-  # "-DTBB_USE_ASSERT=1"
-  # "-DBOOST_DISABLE_ASSERTS"
+# "-DTBB_USE_ASSERT=1"
+# "-DBOOST_DISABLE_ASSERTS"
 
   # opiniated stuff...
   "-Werror=format"
@@ -104,10 +103,6 @@ else()
   if(JOVE_STATIC_BUILD)
     list(APPEND JOVE_TOOL_FLAGS "-DBOOST_STACKTRACE_STATIC_LINK")
   endif()
-endif()
-
-if(JOVE_MULTI_THREADED)
-  list(APPEND JOVE_TOOL_FLAGS "-DJOVE_MULTI_THREADED")
 endif()
 
 set(JOVE_ALL_TARGETS
@@ -199,7 +194,6 @@ set(JOVE_SOURCES
     jove-block.cpp
     jove-bootstrap.cpp
     jove-callstack.cpp
-    jove-numbers.cpp
     jove-cfg.cpp
     jove-decompile.cpp
     jove-dig.cpp
@@ -244,10 +238,6 @@ function(tool_for_arch arch arch_extra_cflags qemu_build_dir)
 # set_source_files_properties(jove-off2addr.cpp
 #   PROPERTIES COMPILE_FLAGS "-Xclang -fdump-record-layouts"
 # )
-
-  target_link_directories(jove-${arch} PRIVATE
-    ${JOVE_SRC_DIR}/libbacktrace/.libs
-  )
 
   target_link_libraries(jove-${arch} PRIVATE
     -pthread
