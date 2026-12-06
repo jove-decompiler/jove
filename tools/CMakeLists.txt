@@ -206,6 +206,7 @@ set(JOVE_SOURCES
     jove-ipt.cpp
     jove-llvm.cpp
     jove-loop.cpp
+    jove-numbers.cpp
     jove-off2addr.cpp
     jove-readtrace.cpp
     jove-recompile.cpp
