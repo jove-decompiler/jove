@@ -94,7 +94,7 @@ int TCGDumpTool::Run(void) {
   disas_t disas;
 
   std::vector<uint8_t> BinBytes;
-  B::cached::type cb;
+  B::cached::type<> cb;
   B::cached::create_from_file(cb, opts.Binary.c_str(), BinBytes);
 
   auto linear_scan_disassemble = [&](uint64_t Addr, uint64_t End = 0) -> bool {

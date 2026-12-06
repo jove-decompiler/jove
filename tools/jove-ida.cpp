@@ -136,7 +136,7 @@ int IDATool::Run(void) {
   symbolizer_t symbolizer(jv, locator());
 
   auto process_binary = [&](binary_t &binary) -> void {
-    B::cached::type cb;
+    B::cached::type<> cb;
 
     try {
       B::cached::create(cb, binary.data());

@@ -5,6 +5,7 @@
 #include <cstddef>
 #include <cstring>
 
+#include <errno.h>
 #include <sys/mman.h>
 
 namespace jove {

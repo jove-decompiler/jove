@@ -74,7 +74,7 @@ int ScanTool::Run(void) {
 }
 
 void ScanTool::ScanBinary(binary_t &b) {
-  B::cached::type cb;
+  B::cached::type<> cb;
   B::cached::create(cb, b.data());
 
   if (opts.What == "sjlj") {

@@ -53,7 +53,7 @@ class InitTool : public JVTool<ToolKind::Standard> {
 
           Objdump("objdump",
                   cl::desc("Run objdump and treat output as authoritative."),
-                  cl::init(true), cl::cat(JoveCategory)) {}
+                  cl::cat(JoveCategory)) {}
   } opts;
 
   AddOptions_t AddOptions;
@@ -295,7 +295,7 @@ int InitTool::Run(void) {
           break;
         }
 
-        B::cached::type cb;
+        B::cached::type<> cb;
         if (catch_exception([&]() { B::cached::create(cb, b.data()); })) {
           WithColor::error()
               << llvm::formatv("not valid binary: \"{0}\"\n", b.Name.c_str());
