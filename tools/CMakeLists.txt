@@ -239,6 +239,10 @@ function(tool_for_arch arch arch_extra_cflags qemu_build_dir)
 #   PROPERTIES COMPILE_FLAGS "-Xclang -fdump-record-layouts"
 # )
 
+  target_link_directories(jove-${arch} PRIVATE
+    ${JOVE_SRC_DIR}/libbacktrace/.libs
+  )
+
   target_link_libraries(jove-${arch} PRIVATE
     -pthread
 
