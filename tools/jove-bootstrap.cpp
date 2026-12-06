@@ -3399,78 +3399,82 @@ std::string BootstrapTool::description_of_program_counter(taddr_t pc,
   if (unlikely(pm_it == pmm.end())) {
     robust::write(STDOUT_FILENO, maps.c_str(), maps.size());
     return do_simple();
-  } else {
-    const proc_map_t &pm = cached_proc_maps.at((*pm_it).second);
-    const taddr_t pm_beg = pm.beg;
+  }
 
-    std::string nm = pm.nm;
-    taddr_t pm_off = pm.off;
+  const proc_map_t &pm = cached_proc_maps.at((*pm_it).second);
+  const taddr_t pm_beg = pm.beg;
 
-    if (nm.empty()) {
-      std::string extra = (unlikely(ForceVerbose) || IsVeryVerbose())
-                              ? (" (" + do_simple() + ")")
-                              : "";
+  std::string nm = pm.nm;
+  taddr_t pm_off = pm.off;
 
-      return (fmt("%#lx+%#lx%s") % pm_beg % (pc - pm_beg) % extra).str();
-    }
+  if (nm.empty()) {
+    std::string extra = (unlikely(ForceVerbose) || IsVeryVerbose())
+                            ? (" (" + do_simple() + ")")
+                            : "";
 
-    if (boost::algorithm::starts_with(nm, "[anon:")) {
-      nm.resize(2 * PATH_MAX);
+    return (fmt("%#lx+%#lx%s") % pm_beg % (pc - pm_beg) % extra).str();
+  }
 
-      ssize_t len = ({
-        int the_fd;
-        std::tie(the_fd, pm_off) = extract_fd_and_off(nm);
+  if (boost::algorithm::starts_with(nm, "[anon:")) {
+    nm.resize(2 * PATH_MAX);
 
-        char buff[1024];
-        snprintf(buff, sizeof(buff), "/proc/%d/fd/%d", (int)_child, the_fd);
-        ::readlink(buff, &nm[0], nm.size());
-      });
+    ssize_t len = ({
+      int the_fd;
+      std::tie(the_fd, pm_off) = extract_fd_and_off(nm);
 
-      aassert(len != nm.size() && len != -1);
-      nm.resize(len);
-    }
+      char buff[1024];
+      snprintf(buff, sizeof(buff), "/proc/%d/fd/%d", (int)_child, the_fd);
+      ::readlink(buff, &nm[0], nm.size());
+    });
 
-    const taddr_t the_off = (pc - pm_beg) - pm_off;
+    aassert(len != nm.size() && len != -1);
+    nm.resize(len);
+  }
 
-    if (likely(!DoNotSymbolize) && opts.Symbolize) {
-      const binary_index_t BIdx = ({
-        auto s_lck = SafeAddressSpace.shared_access();
-        auto it = intvl_map_find(SafeAddressSpace.m, pc);
-        it == SafeAddressSpace.m.end() ? invalid_binary_index : (*it).second;
-      });
+  const taddr_t the_off = (pc - pm_beg) + pm_off;
 
-      if (is_binary_index_valid(BIdx)) {
-        binary_t &b = jv.Binaries.at(BIdx);
-        auto &x = state.for_binary<BootstrapTool>(b);
+  if (likely(!DoNotSymbolize) && opts.Symbolize) {
+    const binary_index_t BIdx = ({
+      auto s_lck = SafeAddressSpace.shared_access();
+      auto it = intvl_map_find(SafeAddressSpace.m, pc);
+      it == SafeAddressSpace.m.end() ? invalid_binary_index : (*it).second;
+    });
 
-        std::string str = fs::path(nm).filename().string();
+    if (is_binary_index_valid(BIdx)) {
+      binary_t &b = jv.Binaries.at(BIdx);
+      auto &x = state.for_binary<BootstrapTool>(b);
 
-        assert(x.Loaded());
+      std::string str = fs::path(nm).filename().string();
 
-        taddr_t Addr = B::cached::va_of_offset(x.cb, the_off);
+      assert(x.Loaded());
 
-        //
-        // pc is in binary that's been "loaded"
-        //
-        try {
-          symbolizer_t *const psymbolizer = symbolizer.get();
-          if (psymbolizer) {
-            std::string line = psymbolizer->addr2line(b, Addr);
-            if (!line.empty()) {
-              std::string extra = (unlikely(ForceVerbose) || IsVeryVerbose())
-                                      ? (fmt(" (%s:%#lx)") % str % Addr).str()
-                                      : "";
-              return line + extra;
-            }
+      taddr_t Addr = B::cached::va_of_offset(x.cb, the_off);
+
+      //
+      // pc is in binary that's been "loaded"
+      //
+      symbolizer_t *const psymbolizer = symbolizer.get();
+      if (psymbolizer) {
+        std::string res;
+        std::string emsg;
+        if (handle_exceptions([&](void) -> void { res = psymbolizer->addr2line(b, Addr); }, emsg)) {
+          if (IsVerbose())
+            HumanOut() << emsg << '\n';
+        } else {
+          if (!res.empty()) {
+            std::string extra = (unlikely(ForceVerbose) || IsVeryVerbose())
+                                    ? (fmt(" (%s:%#lx)") % str % Addr).str()
+                                    : "";
+            return res + extra;
           }
-        } catch (...) {
-          return (fmt("%s:%#lx") % str % Addr).str();
         }
       }
-    }
 
-    return (fmt("%s+%#lx") % nm % the_off).str();
+      return (fmt("%s:%#lx") % str % Addr).str();
+    }
   }
+
+  return (fmt("%s+%#lx") % nm % the_off).str();
 }
 
 std::string BootstrapTool::enhanced_description_of_program_counter( /* FIXME (style) */
@@ -3536,7 +3540,7 @@ std::string BootstrapTool::enhanced_description_of_program_counter( /* FIXME (st
       nm.resize(len);
     }
 
-    const taddr_t the_off = (pc - pm_beg) - pm_off;
+    const taddr_t the_off = (pc - pm_beg) + pm_off;
 
     if (likely(!DoNotSymbolize) && opts.Symbolize) {
       const binary_index_t BIdx = ({
