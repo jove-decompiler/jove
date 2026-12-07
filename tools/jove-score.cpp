@@ -68,10 +68,10 @@ int ScoreTool::Run(void) {
   if (is_binary_index_valid(SingleBinaryIndex)) {
     binary_t &binary = jv.Binaries.at(SingleBinaryIndex);
 
-    llvm::outs() << (fmt("%.3f\n") % compute_score(jv, binary)).str();
+    llvm::outs() << (fmt("%.9f\n") % compute_score(jv, binary)).str();
   } else {
     for_each_binary(jv, [&](binary_t &binary) {
-        llvm::outs() << (fmt("%.3f %s\n")
+        llvm::outs() << (fmt("%.9f %s\n")
                          % compute_score(jv, binary)
                          % binary.Name.c_str()).str();
     });
