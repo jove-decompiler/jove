@@ -11,6 +11,7 @@
 #include "explore.h"
 #include "crypto.h"
 #include "util.h"
+#include "signals.h"
 #include "vdso.h"
 #include "symbolizer.h"
 #include "serialize.h"
@@ -788,8 +789,16 @@ int BootstrapTool::TracerLoop(pid_t child) {
         //
         // this is an opportunity to examine the state of the tracee
         //
-        const bool target = is_child_target(child);
-
+        if (this->forked.erase(child)) {
+          this->fork(child);
+          child = -1;
+          continue;
+        }
+#if 0
+again:
+#endif
+        const bool target = std::is_void_v<ptrace::compat_tracee_state_t> ||
+                            is_child_target(child);
         if (target) {
           //
           // optimistically assume we're at a software-breakpoint
@@ -819,8 +828,20 @@ int BootstrapTool::TracerLoop(pid_t child) {
           }
 #endif
 
-          if (likely(handle_breakpoint<true>(the_target_tracee_state)))
+          if (likely(handle_breakpoint<false>(the_target_tracee_state))) {
+#if 0
+            long ret = _jove_sys_ptrace(syscall_or_cont, child, 0UL, 0);
+            if (unlikely(ret != 0)) {
+              if (IsVerbose())
+                WithColor::warning() << (fmt("failed to resume tracee: %s\n") % strerror(-ret)).str();
+            }
+            _child = child = _jove_sys_wait4(-1, &status, __WALL, NULL);
+            if (likely(WIFSTOPPED(status)))
+              goto again;
+#else
             continue;
+#endif
+          }
         }
 
         const bool compat = is_child_compat_of_target(target);
@@ -889,6 +910,8 @@ int BootstrapTool::TracerLoop(pid_t child) {
               if (opts.PrintPtraceEvents)
                 HumanOut() << "ptrace event (PTRACE_EVENT_CLONE) -> "
                            << new_child << " [" << child << "]\n";
+
+              this->forked.insert(new_child);
               break;
             }
             case PTRACE_EVENT_VFORK_DONE:
@@ -1038,11 +1061,22 @@ int BootstrapTool::TracerLoop(pid_t child) {
 
               exited.insert(child);
               break;
-            case PTRACE_EVENT_STOP:
+            case PTRACE_EVENT_STOP: {
               if (opts.PrintPtraceEvents)
                 HumanOut() << "ptrace event (PTRACE_EVENT_STOP) [" << child
                            << "]\n";
+
+              auto it = interrupted.find(child);
+              if (it != interrupted.end()) {
+                ptrace::tracee_state_t state;
+                state.get(child);
+                state.program_counter() = (*it).second;
+                state.set(child);
+
+                interrupted.erase(it);
+              }
               break;
+            }
             case PTRACE_EVENT_SECCOMP:
               if (opts.PrintPtraceEvents)
                 HumanOut() << "ptrace event (PTRACE_EVENT_SECCOMP) [" << child
@@ -1051,7 +1085,7 @@ int BootstrapTool::TracerLoop(pid_t child) {
             }
           } else {
             if (target) {
-              if (unlikely(!handle_breakpoint(the_target_tracee_state))) {
+              if (unlikely(!handle_breakpoint<false>(the_target_tracee_state))) {
                 if (opts.PrintPtraceEvents)
                   HumanOut() << "mysterious ptrace event\n";
               }
@@ -1079,7 +1113,8 @@ int BootstrapTool::TracerLoop(pid_t child) {
           }(compat_tracee_state);
 
           continue;
-        } else if (_jove_sys_ptrace(PTRACE_GETSIGINFO, child, 0UL,
+        } else if (is_stopping_signal(stopsig) &&
+                   _jove_sys_ptrace(PTRACE_GETSIGINFO, child, 0UL,
                                     reinterpret_cast<uintptr_t>(&si)) < 0) {
           //
           // (3) group-stop
@@ -1091,6 +1126,7 @@ int BootstrapTool::TracerLoop(pid_t child) {
           // When restarting a tracee from a ptrace-stop other than
           // signal-delivery-stop, recommended practice is to always pass 0 in
           // sig.
+          sig = 0;
         } else {
           //
           // (4) signal-delivery-stop
@@ -1104,99 +1140,6 @@ int BootstrapTool::TracerLoop(pid_t child) {
               msg(llvm::formatv("sigsegv @ {0}", description_of_program_counter(program_counter(), true)).str());
             }
           } else if (stopsig == SIGSTOP) {
-            if (unlikely(forked.erase(child))) {
-              sig = 0; /* suppress */
-
-              const pid_t new_child = child;
-
-              if (IsVeryVerbose())
-                msg(llvm::formatv("waited on forked child. [{0}]", child).str());
-
-              //
-              // upon a fork(), we detach, fork(), and then reattach.
-              //
-              if (_jove_sys_ptrace(PTRACE_DETACH, new_child, 0UL, SIGSTOP) < 0) {
-                int err = errno;
-                die("PTRACE_DETACH on fork(): " + std::string(strerror(err)));
-              } else {
-                if (IsVeryVerbose())
-                  msg(llvm::formatv("detached [{0}]", new_child).str());
-              }
-
-              scoped_fd our_pfd(pidfd_open(::getpid(), 0));
-
-              if (jove::fork()) {
-                if (IsVeryVerbose())
-                  msg("forked!");
-
-#if 0
-                ignore_sigchld.insert(/* new_child */ saved_child);
-#endif
-                child = -1;
-                continue;
-              } else {
-                if (IsVeryVerbose())
-                  msg("hi!");
-
-                if (::prctl(PR_SET_PDEATHSIG, SIGKILL) < 0) {
-                  int err = errno;
-                  if (IsVerbose())
-                    WithColor::warning()
-                        << llvm::formatv("prctl failed: {0}\n", strerror(err));
-                }
-
-                if (our_pfd) {
-                  const int poll_ret = ({
-                    struct pollfd pfd = {.fd = our_pfd.get(), .events = POLLIN};
-                    sys::retry_eintr(::poll, &pfd, 1, 0);
-                  });
-
-                  aassert(poll_ret >= 0);
-
-                  our_pfd.close();
-                  if (poll_ret != 0) {
-                    //
-                    // parent is already gone.
-                    //
-                    for (;;)
-                      _exit(0);
-                    __builtin_unreachable();
-                  }
-                }
-
-                int err = _jove_sys_ptrace(PTRACE_ATTACH, new_child, 0UL, 0UL);
-                if (err < 0) {
-                  die("PTRACE_ATTACH on fork() " + std::string(strerror(-err)));
-                } else {
-                  if (IsVeryVerbose())
-                    msg(llvm::formatv("attached [{0}], suppressing next SIGSTOP", new_child).str());
-#if 0
-                  ignore_sigstop.insert(new_child);
-#endif
-
-                  //
-                  // the tracee will not necessarily have stopped by the completion of this call.
-                  //
-                  {
-                    int status;
-                    do
-                      ::waitpid(-1, &status, __WALL);
-                    while (!WIFSTOPPED(status));
-                  }
-
-                  //
-                  // establish options
-                  //
-                  static_assert(ptrace_options & PTRACE_O_TRACEEXEC, "needs to be set here");
-
-                  long ret = _jove_sys_ptrace(PTRACE_SETOPTIONS, new_child, 0UL, ptrace_options);
-                  if (unlikely(ret < 0)) {
-                    die(llvm::formatv("{0}: PTRACE_SETOPTIONS failed ({1})",
-                                      __func__, strerror(-ret)).str());
-                  }
-                }
-              }
-            }
           }
         }
       } else {
@@ -1270,6 +1213,57 @@ int BootstrapTool::TracerLoop(pid_t child) {
   }
 
   return 0;
+}
+
+void BootstrapTool::fork(pid_t tracee) {
+  ptrace::tracee_state_t state;
+
+  state.get(tracee);
+  const auto saved_pc = state.program_counter();
+  vvmsg("parking... (" + description_of_program_counter(saved_pc, true) + ")");
+  state.program_counter() = emulator->ExecutableRegionAddress;
+  state.set(tracee);
+
+  aassert(_jove_sys_ptrace(PTRACE_DETACH, tracee, 0UL, 0UL) == 0);
+
+  scoped_fd our_pfd(pidfd_open(::getpid(), 0));
+  if (jove::fork()) {
+#if 0
+    ignore_sigchld.insert(/* tracee */ saved_child);
+#endif
+    return;
+  }
+
+  vvmsg("hi!");
+
+  if (::prctl(PR_SET_PDEATHSIG, SIGKILL) < 0) {
+    int err = errno;
+    if (IsVerbose())
+      WithColor::warning()
+          << llvm::formatv("prctl failed: {0}\n", strerror(err));
+  }
+
+  if (our_pfd) {
+    const int poll_ret = ({
+      struct pollfd pfd = {.fd = our_pfd.get(), .events = POLLIN};
+      sys::retry_eintr(::poll, &pfd, 1, 0);
+    });
+
+    aassert(poll_ret >= 0);
+
+    our_pfd.close();
+    if (poll_ret != 0)
+      aassert(false); // parent is already gone.
+  }
+
+  vvmsg("seizing...");
+  aassert(_jove_sys_ptrace(PTRACE_SEIZE, tracee, 0UL, ptrace_options) == 0);
+
+  vvmsg("interrupting...");
+  aassert(_jove_sys_ptrace(PTRACE_INTERRUPT, tracee, 0UL, 0UL) == 0);
+
+  bool inserted = interrupted.emplace(tracee, saved_pc).second;
+  assert(inserted);
 }
 
 bool BootstrapTool::is_child_target(pid_t child) {
@@ -1620,7 +1614,9 @@ bool BootstrapTool::handle_breakpoint(ptrace::target_tracee_state_t &tracee_stat
     if constexpr (GTFOEarly)
       return false;
   } else {
-    tracee_state.set(_child);
+    if (catch_exception([&](void) -> void { tracee_state.set(_child); }) &&
+        IsVerbose())
+      WithColor::warning() << "failed to set tracee_state!\n";
     return true;
   }
 
@@ -1628,23 +1624,41 @@ bool BootstrapTool::handle_breakpoint(ptrace::target_tracee_state_t &tracee_stat
   // if we get here, it means trapmap doesn't contain an entry for the current
   // program counter.
   //
+  // We may hit a breakpoint that was placed by another thread. Detection
+  // involves checking the opcode of the instruction at the program counter.
+  //
   const auto pc = tracee_state.program_counter();
-  if (!has_ProcMapQuery)
-    ScanAddressSpace(_child);
-  else
-    (void)binary_at_program_counter(_child, pc);
-
   const taddr_t SavedPC = pc - IsX86Target;
+
+  std::array<uint8_t, TargetBrkptLen> TargetMem;
+  if (unlikely(catch_exception([&](void) -> void {
+        this->peek(SavedPC, &TargetMem[0], TargetBrkptLen);
+      })))
+    return false;
+
+  //
+  // This is trickier if we have .text relocations, because we need the
+  // instruction that exists *after* the relocation, for correct emulation.
+  //
+  // jv_shared_state_t. <-- lazy
+  // shared_state.for_basic_block().insn;
+  //
+  if (memcmp(&TargetMem[0], &TargetBrkpt[0], TargetBrkptLen) != 0)
+    return false;
 
   binary_index_t BIdx;
   basic_block_index_t BBIdx;
   std::tie(BIdx, BBIdx) = existing_block_at_program_counter(_child, SavedPC);
 
   if (unlikely(!is_basic_block_index_valid(BBIdx))) {
-    WithColor::error() << llvm::formatv(
-        "wtf @ {0}\n",
-        description_of_program_counter(SavedPC, true));
-    return false;
+    if (has_ProcMapQuery)
+      (void)binary_at_program_counter(_child, pc); /* FIXME use result */
+    else
+      ScanAddressSpace(_child);
+
+    std::tie(BIdx, BBIdx) = existing_block_at_program_counter(_child, SavedPC);
+    if (!is_basic_block_index_valid(BBIdx))
+      return false;
   }
 
   binary_t &b = jv.Binaries.at(BIdx);
@@ -1652,8 +1666,8 @@ bool BootstrapTool::handle_breakpoint(ptrace::target_tracee_state_t &tracee_stat
   fallthru<void>(
       b, BBIdx,
       [&](bbprop_t &bbprop, basic_block_index_t TheBBIdx) {
-        if (ShouldTrapTerminator(bbprop.Term.Type))
-          place_breakpoint_in_block(b, ICFG[ICFG.vertex<false>(TheBBIdx)], TheBBIdx);
+        aassert(ShouldTrapTerminator(bbprop.Term.Type));
+        place_breakpoint_in_block<false>(b, ICFG[ICFG.vertex<false>(TheBBIdx)], TheBBIdx);
       });
 
   if (on_breakpoint(_child, tracee_state)) {
@@ -1676,6 +1690,7 @@ void BootstrapTool::on_new_basic_block(binary_t &b,
 
 void BootstrapTool::on_new_function(binary_t &b, function_t &f) {}
 
+template <bool Write>
 void BootstrapTool::place_breakpoint_in_block(binary_t &b,
                                               bbprop_t &bbprop,
                                               basic_block_index_t BBIdx) {
@@ -1724,6 +1739,7 @@ void BootstrapTool::place_breakpoint_in_block(binary_t &b,
     essential.DT = static_cast<unsigned>(HasDynTarget);
   };
 
+  if constexpr (Write) {
 #if 0
   if (TermType == TERMINATOR::RETURN)
     place_breakpoint_at_return(_child, termpc, trapped);
@@ -1734,6 +1750,7 @@ void BootstrapTool::place_breakpoint_in_block(binary_t &b,
   scoped_fd &mem_fd = mem_for_child();
   robust::pwrite(mem_fd.get(), TargetBrkpt, TargetBrkptLen, termpc);
 #endif
+  }
 }
 
 static void arch_put_breakpoint(void *code);
@@ -2208,7 +2225,7 @@ void BootstrapTool::ScanAddressSpace(pid_t child, bool VMUpdate) {
 
       x.LoadAddr = compute_load_address(b, x, vma_start, off);
       if (!x.Loaded()) {
-        x.NumSectionsLoaded.store(x.cb.second.svec.size(), std::memory_order_relaxed); /* FIXME */
+        x.NumSectionsLoaded.store(x.cb.second.amap.size(), std::memory_order_relaxed); /* FIXME */
         on_binary_loaded(child, b);
       }
     };
@@ -2281,61 +2298,19 @@ void BootstrapTool::on_binary_loaded(pid_t child, const binary_t &binary) {
   if (binary.IsDynamicLinker)
     on_dynamic_linker_loaded(child, BIdx);
 
-  if (binary.IsVDSO) {
-#if 0
+  if (binary.IsVDSO) { /* FIXME confirm that there's empty space at the end */
     aassert(!emulator->ExecutableRegionAddress);
 
-    aassert(pm.end - pm.beg >= emulator->N);
-    const taddr_t ExecutableRegionAddress = pm.end - emulator->N;
+    taddr_t ExecutableRegionAddress =
+        align_up<taddr_t>(pc_of_va(x.bounds.second - 1, binary), JOVE_PAGE_SIZE) -
+        (emulator->N + 1);
+    ExecutableRegionAddress &= ~3UL;
     emulator->ExecutableRegionAddress = ExecutableRegionAddress;
 
-#if defined(__x86_64__) || defined(__i386__)
-    const uint8_t ret_insns[] = {
-      0xc3,
-      0xc2, 0x00, 0x00,
-      0xc2, 0x04, 0x00,
-      0xc2, 0x08, 0x00
-    };
+    const auto wrote = this->poke(ExecutableRegionAddress, &ParkingInsn[0], ParkingInsnLen);
+    aassert(wrote == ParkingInsnLen);
 
-//  ptrace::memcpy_to(child, ExecutableRegionAddress,
-//                    &ret_insns[0], sizeof(ret_insns));
-#elif defined(__mips64) || defined(__mips__)
-    //
-    // "initialize" code cave
-    //
-    for (unsigned i = 0; i < 32; ++i) {
-      uint32_t insns[2] = {
-        encoding_of_jump_to_reg(reg_of_idx(i)),
-        0x00
-      };
-
-      const taddr_t jumpr_insn_addr =
-          emulator->ExecutableRegionAddress + i * (2 * sizeof(ptrace::word));
-      const taddr_t delay_slot_addr = jumpr_insn_addr + 4;
-
-      taddr_t addr = emulator->ExecutableRegionAddress + i * (2 * sizeof(ptrace::word));
-      if constexpr (sizeof(ptrace::word) == 8) {
-        ptrace::word the_poke;
-        __builtin_memcpy_inline(&the_poke, &insns[0], sizeof(the_poke));
-        ptrace::pokedata(child, jumpr_insn_addr, the_poke);
-      } else if constexpr (sizeof(ptrace::word) == 4) {
-        ptrace::word the_poke1;
-        __builtin_memcpy_inline(&the_poke1, &insns[0], sizeof(the_poke1));
-        ptrace::pokedata(child, jumpr_insn_addr, the_poke1);
-
-        ptrace::word the_poke2;
-        __builtin_memcpy_inline(&the_poke2, &insns[1], sizeof(the_poke2));
-        ptrace::pokedata(child, delay_slot_addr, the_poke2);
-      } else {
-        __compiletime_unreachable();
-      }
-    }
-#endif
-
-    if (IsVerbose())
-      msg(llvm::formatv("ExecutableRegionAddress = {0:x}",
-                        emulator->ExecutableRegionAddress).str());
-#endif
+    vvmsg("ExecutableRegionAddress = " + taddr2str(ExecutableRegionAddress));
   }
 }
 

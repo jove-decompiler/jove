@@ -58,9 +58,9 @@ bool handle_exceptions(std::function<void(void)> f, std::string &msg) {
     initialize_bug_message(msg);
     msg.append("(ptracer) ");
     msg.append(strerror(x.err));
-    msg.append(" @ ");
-    msg.append(taddr2str(x.addr));
-    msg.append("\n");
+    msg.append(" [");
+    msg.append(std::to_string(x.pid));
+    msg.append("]\n");
     msg.append(boost::stacktrace::to_string(trace));
   } catch (const jove::dynamic_assertion_failure_base &x) {
     auto trace = boost::stacktrace::stacktrace::from_current_exception();

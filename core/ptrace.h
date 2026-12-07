@@ -44,9 +44,9 @@ ssize_t memcpy_to(pid_t,
 
 struct tracer_exception {
   int err;
-  taddr_t addr;
+  pid_t pid;
 
-  tracer_exception(int err, taddr_t addr = ~0ULL) : err(err), addr(addr) {}
+  tracer_exception(int err, pid_t pid) : err(err), pid(pid) {}
 };
 
 #if defined(TARGET_I386)
@@ -65,7 +65,7 @@ uint32_t segment_address_of_selector(pid_t, unsigned segsel);
     long ret = _jove_sys_ptrace(_request, _pid, _addr, _data);                 \
     if constexpr (Throw) {                                                     \
       if (unlikely(ret < 0))                                                   \
-        throw tracer_exception(-ret);                                          \
+        throw tracer_exception(-ret, child);                                   \
     }                                                                          \
   }
 
@@ -79,7 +79,7 @@ uint32_t segment_address_of_selector(pid_t, unsigned segsel);
     long ret = _jove_sys_ptrace(_request, _pid, _addr, _data);                 \
     if constexpr (Throw) {                                                     \
       if (unlikely(ret < 0))                                                   \
-        throw tracer_exception(-ret);                                          \
+        throw tracer_exception(-ret, child);                                   \
     }                                                                          \
   }
 
@@ -95,7 +95,7 @@ uint32_t segment_address_of_selector(pid_t, unsigned segsel);
     long ret = _jove_sys_ptrace(_request, _pid, _addr, _data);                 \
     if constexpr (Throw) {                                                     \
       if (unlikely(ret < 0))                                                   \
-        throw tracer_exception(-ret);                                          \
+        throw tracer_exception(-ret, child);                                   \
     }                                                                          \
   }
 
@@ -109,7 +109,7 @@ uint32_t segment_address_of_selector(pid_t, unsigned segsel);
     long ret = _jove_sys_ptrace(_request, _pid, _addr, _data);                 \
     if constexpr (Throw) {                                                     \
       if (unlikely(ret < 0))                                                   \
-        throw tracer_exception(-ret);                                          \
+        throw tracer_exception(-ret, child);                                   \
     }                                                                          \
   }
 
@@ -196,14 +196,14 @@ static inline unsigned long peekdata(pid_t child, taddr_t addr) {
 
   if constexpr (Throw) {
     if (addr % sizeof(unsigned long) != 0)
-      throw tracer_exception(ESPIPE);
+      throw tracer_exception(ESPIPE, child);
   }
 
   long ret = _jove_sys_ptrace(_request, _pid, _addr, _data);
 
   if constexpr (Throw) {
     if (unlikely(ret < 0))
-      throw tracer_exception(-ret, addr);
+      throw tracer_exception(-ret, child);
   }
 
   return res;
@@ -219,7 +219,7 @@ static inline long pokedata(pid_t child, taddr_t addr, unsigned long data) {
 #if 0
   if constexpr (Throw) {
     if (addr % sizeof(unsigned long) != 0)
-      throw tracer_exception(ESPIPE);
+      throw tracer_exception(ESPIPE, child);
   }
 #endif
 
@@ -227,7 +227,7 @@ static inline long pokedata(pid_t child, taddr_t addr, unsigned long data) {
 
   if constexpr (Throw) {
     if (unlikely(ret < 0))
-      throw tracer_exception(-ret, addr);
+      throw tracer_exception(-ret, child);
   }
 
   return ret;

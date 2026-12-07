@@ -283,7 +283,7 @@ struct BootstrapTool : public JVTool<ToolKind::Standard> {
 
     bool Loaded(void) const {
       return this->HasLoadAddr() &&
-             this->NumSectionsLoaded.load(std::memory_order_relaxed) == this->sections().svec.size();
+             this->NumSectionsLoaded.load(std::memory_order_relaxed) == this->sections().amap.size();
     }
 
     binary_state_t(const binary_t &b, BootstrapTool &tool) : tool(tool) {
@@ -546,6 +546,8 @@ struct BootstrapTool : public JVTool<ToolKind::Standard> {
   const bool has_ProcMapQuery;
 
   unordered_set<pid_t> forked;
+  unordered_map<pid_t, taddr_t> interrupted;
+
 #if 0
   unordered_set<pid_t> ignore_sigchld;
   unordered_set<pid_t> ignore_sigstop;
@@ -695,6 +697,7 @@ public:
 
   void on_dynamic_linker_loaded(pid_t, const binary_index_t);
 
+  template <bool Write = true>
   void place_breakpoint_in_block(binary_t &, bbprop_t &, basic_block_index_t);
 
   // returns true if notrap_exception would be raised
@@ -788,5 +791,7 @@ public:
     WARN_ON(!ShowMeN && !ShowMeA && !ShowMeS);
 #endif
   }
+
+  void fork(pid_t tracee);
 };
 }

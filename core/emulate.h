@@ -1,6 +1,7 @@
 #pragma once
 #include "jove/jove.h"
 #include "ptrace.h"
+#include "parking.h"
 #include "disas.h"
 #include "tool.h"
 #include "B.h"
@@ -76,6 +77,7 @@ struct ptrace_emulator_t : public VerboseThing {
   // code cave size
   //
   static constexpr unsigned N =
+#if 0
 #if defined(__x86_64__) || defined(__i386__)
       16
 #elif defined(__aarch64__)
@@ -84,6 +86,9 @@ struct ptrace_emulator_t : public VerboseThing {
       32 * 2 * sizeof(ptrace::word)
 #else
 #error
+#endif
+#else
+      ARRAY_SIZE(ParkingInsn)
 #endif
       ;
 
