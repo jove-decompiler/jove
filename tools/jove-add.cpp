@@ -44,7 +44,7 @@ int AddTool::Run(void) {
     }
 
     if (IsVerbose())
-      HumanOut() << llvm::formatv("adding \"{0}\"\n", filename);
+      HumanOut() << llvm::formatv("adding \"{0}\"\n", filename).str();
 
     jv.AddFromPath(E, jv_file, filename.c_str());
   }

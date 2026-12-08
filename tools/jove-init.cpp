@@ -205,7 +205,7 @@ int InitTool::Run(void) {
       std::string path_to_wine = locator().wine(IsTarget32);
 
       if (IsVerbose())
-        HumanOut() << llvm::formatv("path to wine: \"{0}\"\n", path_to_wine);
+        HumanOut() << llvm::formatv("path to wine: \"{0}\"\n", path_to_wine).str();
 
       std::vector<uint8_t> WineBytes;
       auto WineBin = B::CreateFromFile(path_to_wine.c_str(), WineBytes);

@@ -46,7 +46,7 @@ static void RedirectSigHandler(int no) {
     signame.append(sigabbrev_np(no));
 
     tool.HumanOut() << llvm::formatv("redirecting {0} to {1}... <{2}>\n",
-                                     signame, child, sigdesc);
+                                     signame, child, sigdesc).str();
   }
 #endif
 

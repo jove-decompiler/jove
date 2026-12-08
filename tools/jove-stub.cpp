@@ -48,7 +48,7 @@ int StubTool::Run(void) {
         memcmp(&binary.Data[0], &buff[0], binary.Data.size())) {
       HumanOut() << llvm::formatv(
           "file {0} does not match binary found in jv ; did you already run 'jove stub'?\n",
-          binary_path);
+          binary_path).str();
       return 1;
     }
   }

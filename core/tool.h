@@ -7,6 +7,7 @@
 #include "run.h"
 #include "symbolizer.h"
 #include "recovery.h"
+#include "unbuffered.h"
 
 #include <functional>
 #include <memory>
@@ -85,9 +86,13 @@ protected:
   }
 
 public:
-  llvm::raw_ostream &HumanOut(void) {
-    return *HumanOutputStreamPtr;
+#if 0
+  UnbufferedOutput HumanOut(void) {
+    return {};
   }
+#else
+  llvm::raw_ostream &HumanOut(void) { return *HumanOutputStreamPtr; }
+#endif
 
   template <typename ComputeArgs>
   pid_t RunExecutable(const std::string &exe_path,

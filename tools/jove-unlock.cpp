@@ -37,11 +37,11 @@ int UnlockTool::Run(void) {
                                                                                \
     if (IsVerbose())                                                           \
       HumanOut() << llvm::formatv("Unlocking {0}...\n",                        \
-                                  BOOST_PP_STRINGIZE(var));                    \
+                                  BOOST_PP_STRINGIZE(var)).str();                    \
     (var).__force_reset_access();                                              \
     if (IsVerbose())                                                           \
       HumanOut() << llvm::formatv("Unlocked {0}.\n",                           \
-                                  BOOST_PP_STRINGIZE(var));                    \
+                                  BOOST_PP_STRINGIZE(var)).str();                    \
   } while (false)
 
   FORCE_RESET_ACCESS(jv.Binaries);

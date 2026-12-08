@@ -694,7 +694,7 @@ int DecompileTool::Run(void) {
         const fs::path needed_path(needed_b.path_str());
         if (needed_path.filename() != needed) {
           if (IsVerbose())
-            HumanOut() << llvm::formatv("creating symlink for {0}\n", needed);
+            HumanOut() << llvm::formatv("creating symlink for {0}\n", needed).str();
 
           fs::create_symlink(needed_path.filename(),
                              fs::path(opts.Output) / ".lib" /

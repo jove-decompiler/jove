@@ -581,7 +581,7 @@ struct BootstrapTool : public JVTool<ToolKind::Standard> {
 
   static constexpr int ptrace_options =
       PTRACE_O_TRACESYSGOOD
-    | PTRACE_O_EXITKILL
+//  | PTRACE_O_EXITKILL
     | PTRACE_O_TRACEEXIT
     | PTRACE_O_TRACEEXEC
     | PTRACE_O_TRACEFORK
@@ -635,8 +635,9 @@ struct BootstrapTool : public JVTool<ToolKind::Standard> {
 
   binary_index_t found_binary(const binary_t &,
                               binary_state_t &,
-                              const taddr_t the_vma_start,
-                              const taddr_t the_file_offset);
+                              const taddr_t the_file_offset,
+                              const taddr_t the_pc,
+                              const taddr_t the_vma_start);
 
   void on_new_binary(binary_t &b) {
     const binary_index_t BIdx = index_of_binary(b, jv);
@@ -646,7 +647,7 @@ struct BootstrapTool : public JVTool<ToolKind::Standard> {
     b.IsDynamicallyLoaded = true;
 
     if (IsVerbose())
-      HumanOut() << llvm::formatv("added {0}\n", b.Name.c_str());
+      HumanOut() << llvm::formatv("added {0}\n", b.Name.c_str()).str();
   }
 
   void Reset(void);
@@ -715,8 +716,9 @@ public:
 
   taddr_t compute_load_address(const binary_t &,
                                const binary_state_t &,
-                               const taddr_t the_vma_start,
-                               const taddr_t the_file_offset);
+/*                             const taddr_t the_vma_start,                   */
+                               const taddr_t the_file_offset,
+                               const taddr_t the_pc);
 
   taddr_t pc_of_offset(taddr_t off, const binary_t &b);
   taddr_t pc_of_va(taddr_t addr, const binary_t &);

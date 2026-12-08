@@ -115,7 +115,7 @@ int CallStackTool::Run(void) {
         {
           std::unique_lock<std::mutex> lck(mtx);
 
-          HumanOut() << llvm::formatv("==== thread {0} ====\n", tid);
+          HumanOut() << llvm::formatv("==== thread {0} ====\n", tid).str();
 
           for (; *ptr; ++ptr) {
             uint64_t X = *ptr;
@@ -163,7 +163,7 @@ void CallStackTool::FindCallStackFiles(const fs::path &dir,
       if (match.size() == 2) {
         tidvec.push_back(std::stoul(match[1].str()));
         if (IsVeryVerbose())
-          HumanOut() << llvm::formatv("Found: {0}\n", entry.path().string());
+          HumanOut() << llvm::formatv("Found: {0}\n", entry.path().string()).str();
       }
     }
   }

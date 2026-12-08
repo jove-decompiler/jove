@@ -596,7 +596,7 @@ void TraceTool::drop_privileges(void) {
 
     if (::setgid(gid) < 0) {
       int err = errno;
-      HumanOut() << llvm::formatv("setgid failed: {0}", strerror(err));
+      HumanOut() << llvm::formatv("setgid failed: {0}", strerror(err)).str();
     }
   }
 
@@ -605,7 +605,7 @@ void TraceTool::drop_privileges(void) {
 
     if (::setuid(uid) < 0) {
       int err = errno;
-      HumanOut() << llvm::formatv("setuid failed: {0}", strerror(err));
+      HumanOut() << llvm::formatv("setuid failed: {0}", strerror(err)).str();
     }
   }
 }

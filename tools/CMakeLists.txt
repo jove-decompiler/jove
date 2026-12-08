@@ -182,6 +182,7 @@ set(JOVE_SOURCES
     ../core/temp.cpp
     ../core/term.cpp
     ../core/tool.cpp # has to come before all the tools
+    ../core/unbuffered.cpp
     ../core/util.cpp
     ../core/vdso.cpp
     ../core/win.cpp

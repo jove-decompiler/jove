@@ -86,7 +86,7 @@ int TCGDumpTool::Run(void) {
   }
 
   if (!fs::exists(opts.Binary)) {
-    HumanOut() << llvm::formatv("given binary {0} does not exist\n", opts.Binary);
+    HumanOut() << llvm::formatv("given binary {0} does not exist\n", opts.Binary).str();
     return 1;
   }
 

@@ -349,7 +349,7 @@ struct ScopedMount {
                   this->filesystemtype,
                   (unsigned)this->mountflags,
                   (void *)this->data,
-                  strerror(err));
+                  strerror(err)).str();
         return;
       } else {
         /* mount suceeded */
@@ -375,11 +375,11 @@ struct ScopedMount {
         case EBUSY:
           if (retries++ < MAX_UMOUNT_RETRIES) {
             if (tool.IsVerbose())
-              tool.HumanOut() << llvm::formatv("retrying umount of {0} shortly...\n", this->target);
+              tool.HumanOut() << llvm::formatv("retrying umount of {0} shortly...\n", this->target).str();
 
             usleep(10000 /* 0.01 s */);
           } else {
-            tool.HumanOut() << llvm::formatv("unmounting {0} failed: EBUSY...\n", this->target);
+            tool.HumanOut() << llvm::formatv("unmounting {0} failed: EBUSY...\n", this->target).str();
             return;
           }
           /* fallthrough */
@@ -387,12 +387,12 @@ struct ScopedMount {
         default:
           tool.HumanOut() << llvm::formatv("umount(\"{0}\") failed: {1}\n",
                                            this->target,
-                                           strerror(err));
+                                           strerror(err)).str();
           return;
         }
       } else {
         if (tool.IsVerbose())
-          tool.HumanOut() << llvm::formatv("unmounted {0}.\n", this->target);
+          tool.HumanOut() << llvm::formatv("unmounted {0}.\n", this->target).str();
 
         /* unmount suceeded */
         break;
@@ -407,7 +407,7 @@ void RunTool::DropPrivileges(void) {
 
     if (::setgid(gid) < 0) {
       int err = errno;
-      HumanOut() << llvm::formatv("setgid failed: {0}", strerror(err));
+      HumanOut() << llvm::formatv("setgid failed: {0}", strerror(err)).str();
     }
   }
 
@@ -416,7 +416,7 @@ void RunTool::DropPrivileges(void) {
 
     if (::setuid(uid) < 0) {
       int err = errno;
-      HumanOut() << llvm::formatv("setuid failed: {0}", strerror(err));
+      HumanOut() << llvm::formatv("setuid failed: {0}", strerror(err)).str();
     }
   }
 }
@@ -464,7 +464,7 @@ int RunTool::DoRun(void) {
     throw std::runtime_error("mkfifo failed: " + std::string(strerror(errno)));
 
   if (IsVeryVerbose())
-    HumanOut() << llvm::formatv("created fifo at \"{0}\"\n", fifo_path);
+    HumanOut() << llvm::formatv("created fifo at \"{0}\"\n", fifo_path).str();
 
   if (::chmod(fifo_path.c_str(), 0666) < 0)
     throw std::runtime_error(
@@ -825,7 +825,7 @@ int RunTool::DoRun(void) {
       if (::link(binary.path(), sav_path.c_str()) < 0) {
         int err = errno;
         HumanOut() << llvm::formatv("failed to create hard link for {0}: {1}\n",
-                                    binary.path_str(), strerror(err));
+                                    binary.path_str(), strerror(err)).str();
         return 1;
       }
     }
@@ -848,7 +848,7 @@ int RunTool::DoRun(void) {
         if (IsVerbose()) {
           int err = errno;
           HumanOut() << llvm::formatv("failed to create hard link {0} -> {1}: {2}\n",
-                                      chrooted_path.c_str(), new_path, strerror(err));
+                                      chrooted_path.c_str(), new_path, strerror(err)).str();
         }
 
         //
@@ -860,7 +860,7 @@ int RunTool::DoRun(void) {
         } catch (...) {
           HumanOut() << llvm::formatv(
               "failed to copy {0} to {1}\n",
-              chrooted_path.c_str(), new_path.c_str());
+              chrooted_path.c_str(), new_path.c_str()).str();
           return 1;
         }
       }
@@ -1003,7 +1003,7 @@ int RunTool::DoRun(void) {
               int err = errno;
               HumanOut() << llvm::formatv(
                   "failed to set pipe write end close-on-exec: {0}\n",
-                  strerror(err));
+                  strerror(err)).str();
             }
           }
 
@@ -1054,7 +1054,7 @@ int RunTool::DoRun(void) {
                     "rename of {0} to {1} failed: {2}\n" __ANSI_NORMAL_COLOR,
                     new_path.c_str(),
                     binary.path_str(),
-                    strerror(err));
+                    strerror(err)).str();
               }
             }
 
@@ -1103,7 +1103,7 @@ int RunTool::DoRun(void) {
 
     if (usleep(opts.DangerousSleep1) < 0) { /* wait for the dynamic linker to load the program */
       int err = errno;
-      HumanOut() << llvm::formatv("usleep failed: {0}\n", strerror(err));
+      HumanOut() << llvm::formatv("usleep failed: {0}\n", strerror(err)).str();
     }
 
     if (IsVerbose())
@@ -1136,7 +1136,7 @@ int RunTool::DoRun(void) {
                                     __ANSI_NORMAL_COLOR,
                                     sav_path.c_str(),
                                     binary.path_str(),
-                                    strerror(err));
+                                    strerror(err)).str();
       }
     }
 
@@ -1163,7 +1163,7 @@ int RunTool::DoRun(void) {
           int err = errno;
           HumanOut() << llvm::formatv(
               "rename of {0} to {1} failed: {2}\n",
-              sav_path.c_str(), binary.path_str(), strerror(err));
+              sav_path.c_str(), binary.path_str(), strerror(err)).str();
         }
       }
     }
@@ -1192,13 +1192,13 @@ int RunTool::DoRun(void) {
   }
 
   if (IsVeryVerbose())
-    HumanOut() << llvm::formatv("app has exited ({0}).\n", ret_val);
+    HumanOut() << llvm::formatv("app has exited ({0}).\n", ret_val).str();
 
   //
   // optionally sleep
   //
   if (unsigned sec = opts.Sleep) {
-    HumanOut() << llvm::formatv("sleeping for {0} seconds...\n", sec);
+    HumanOut() << llvm::formatv("sleeping for {0} seconds...\n", sec).str();
     for (unsigned t = 0; t < sec; ++t) {
       sleep(1);
 
@@ -1261,7 +1261,7 @@ int RunTool::FifoChild(const char *const fifo_path) {
   }
 
   if (IsVeryVerbose())
-    HumanOut() << llvm::formatv("FifoChild: opening fifo at {0}...\n", fifo_path);
+    HumanOut() << llvm::formatv("FifoChild: opening fifo at {0}...\n", fifo_path).str();
 
   int fd = -1;
   int err = 0;
@@ -1319,7 +1319,7 @@ int RunTool::FifoChild(const char *const fifo_path) {
     }
 
     if (IsVeryVerbose())
-      HumanOut() << llvm::formatv("FifoChild: got '{0}'\n", ch);
+      HumanOut() << llvm::formatv("FifoChild: got '{0}'\n", ch).str();
 
     {
       static bool FirstTime = true;

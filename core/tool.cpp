@@ -289,11 +289,11 @@ void Tool::CURIOSITY(const std::string &message) {
     return;
 
   HumanOut() << llvm::formatv(
-      __ANSI_BOLD_YELLOW "CURIOSITY: {0}" __ANSI_NORMAL_COLOR "\n", message);
+      __ANSI_BOLD_YELLOW "CURIOSITY: {0}" __ANSI_NORMAL_COLOR "\n", message).str();
 }
 
 void Tool::warn(const char *file, int line) {
-  HumanOut() << llvm::formatv("WARNING @ {0}:{1}\n", file, line);
+  HumanOut() << llvm::formatv("WARNING @ {0}:{1}\n", file, line).str();
 }
 
 bool Tool::ShouldSleepOnCrash(void) const {
@@ -458,7 +458,7 @@ const std::string &Tool::temporary_dir(void) {
     assert(!dir.empty());
 
     if (IsVerbose())
-      HumanOut() << llvm::formatv("created temporary directory at {0}\n", dir);
+      HumanOut() << llvm::formatv("created temporary directory at {0}\n", dir).str();
   }
 
   return dir;
@@ -474,7 +474,7 @@ void Tool::cleanup_temp_dir(void) {
     if (IsVerbose())
       HumanOut() << llvm::formatv(
           "removing temporary directory at {0}{1}\n", _temp_dir,
-          IsVeryVerbose() ? " (prevent by passing --no-rm-temp-dir)" : "");
+          IsVeryVerbose() ? " (prevent by passing --no-rm-temp-dir)" : "").str();
 
     fs::remove_all(_temp_dir);
   }

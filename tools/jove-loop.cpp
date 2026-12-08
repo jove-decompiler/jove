@@ -421,7 +421,7 @@ int LoopTool::Run(void) {
   if (!fs::exists(sysroot)) {
     fs::create_directory(sysroot);
   } else if (!fs::is_directory(sysroot)) {
-    HumanOut() << llvm::formatv("sysroot {0} is not directory\n", sysroot);
+    HumanOut() << llvm::formatv("sysroot {0} is not directory\n", sysroot).str();
     return 1;
   }
 
@@ -541,7 +541,7 @@ int LoopTool::Run(void) {
 
       if (!fs::exists(chrooted_path)) {
         HumanOut() << llvm::formatv(
-            "{0} does not exist; recompiling...\n", chrooted_path.c_str());
+            "{0} does not exist; recompiling...\n", chrooted_path.c_str()).str();
         goto skip_run;
       }
     }
@@ -741,7 +741,7 @@ skip_run:
       scoped_fd remote_fd(::socket(AF_INET, SOCK_STREAM, 0));
       if (!remote_fd) {
         int err = errno;
-        HumanOut() << llvm::formatv("socket failed: {0}\n", strerror(err));
+        HumanOut() << llvm::formatv("socket failed: {0}\n", strerror(err)).str();
         return 1;
       }
 
@@ -753,7 +753,7 @@ skip_run:
         assert(colon_idx != std::string::npos);
         std::string port_s = opts.Connect.substr(colon_idx + 1, std::string::npos);
         if (IsVerbose())
-          HumanOut() << llvm::formatv("parsed port as {0}\n", port_s);
+          HumanOut() << llvm::formatv("parsed port as {0}\n", port_s).str();
         port = atoi(port_s.c_str());
 
         addr_str = opts.Connect.substr(0, colon_idx);
@@ -767,14 +767,14 @@ skip_run:
 
       int connect_ret;
       if (IsVerbose())
-        HumanOut() << llvm::formatv("connecting to remote {0}...\n", opts.Connect);
+        HumanOut() << llvm::formatv("connecting to remote {0}...\n", opts.Connect).str();
       connect_ret =
           sys::retry_eintr(::connect, remote_fd.get(),
                            reinterpret_cast<struct sockaddr *>(&server_addr),
                            sizeof(sockaddr_in));
       if (connect_ret < 0 && errno != EINPROGRESS) {
         int err = errno;
-        HumanOut() << llvm::formatv("connect failed: {0}\n", strerror(err));
+        HumanOut() << llvm::formatv("connect failed: {0}\n", strerror(err)).str();
         return 1;
       }
 
@@ -791,7 +791,7 @@ skip_run:
 
         if (ret < 0) {
           HumanOut() << llvm::formatv(
-              "failed to send magic bytes: {0}\n", strerror(-ret));
+              "failed to send magic bytes: {0}\n", strerror(-ret)).str();
           return 1;
         }
       }
@@ -804,7 +804,7 @@ skip_run:
         ssize_t ret = robust::read(remote_fd.get(), &magic[0], sizeof(magic));
         if (ret < 0) {
           HumanOut() << llvm::formatv(
-              "failed to receive magic bytes: {0}\n", strerror(-ret));
+              "failed to receive magic bytes: {0}\n", strerror(-ret)).str();
           return 1;
         }
 
@@ -852,7 +852,7 @@ skip_run:
 
         if (ret < 0) {
           HumanOut() << llvm::formatv(
-              "failed to send header to remote: {0}\n", strerror(-ret));
+              "failed to send header to remote: {0}\n", strerror(-ret)).str();
 
           return 1;
         }
@@ -869,7 +869,7 @@ skip_run:
         if (ret < 0) {
           HumanOut() << llvm::formatv(
               "failed to send NPinnedGlobals to remote: {0}\n",
-              strerror(-ret));
+              strerror(-ret)).str();
 
           return 1;
         }
@@ -898,7 +898,7 @@ skip_run:
         if (IsVerbose())
           HumanOut() << "serializing...\n";
 
-        HumanOut() << llvm::formatv("jv.Binaries.size()={0}\n", jv.Binaries.size());
+        HumanOut() << llvm::formatv("jv.Binaries.size()={0}\n", jv.Binaries.size()).str();
 
         SerializeJVToFile(jv, jv_file, tmpjv_path.c_str(), text);
 
@@ -906,19 +906,19 @@ skip_run:
           HumanOut() << "serialized.\n";
 
         if (IsVerbose())
-          HumanOut() << llvm::formatv("sending {0}...\n", tmpjv_path.c_str());
+          HumanOut() << llvm::formatv("sending {0}...\n", tmpjv_path.c_str()).str();
 
         ssize_t ret = robust::sendfile_with_size(remote_fd.get(), tmpjv_path.c_str());
 
         if (ret < 0) {
           HumanOut() << llvm::formatv(
-              "failed to send jv: {0}\n", strerror(-ret));
+              "failed to send jv: {0}\n", strerror(-ret)).str();
 
           return 1;
         }
 
         if (IsVerbose())
-          HumanOut() << llvm::formatv("sent {0}.\n", tmpjv_path.c_str());
+          HumanOut() << llvm::formatv("sent {0}.\n", tmpjv_path.c_str()).str();
       }
 
       //
@@ -926,18 +926,18 @@ skip_run:
       //
       {
         if (IsVerbose())
-          HumanOut() << llvm::formatv("receiving {0}...\n", tmpjv_path.c_str());
+          HumanOut() << llvm::formatv("receiving {0}...\n", tmpjv_path.c_str()).str();
 
         ssize_t ret = robust::receive_file_with_size(remote_fd.get(), tmpjv_path.c_str(), 0666);
         if (ret < 0) {
           HumanOut() << llvm::formatv(
               "failed to receive jv from remote: {0}\n",
-              strerror(-ret));
+              strerror(-ret)).str();
           return 1;
         }
 
         if (IsVerbose())
-          HumanOut() << llvm::formatv("received {0}.\n", tmpjv_path.c_str());
+          HumanOut() << llvm::formatv("received {0}.\n", tmpjv_path.c_str()).str();
 
         if (IsVerbose())
           HumanOut() << "unserializing...\n";
@@ -948,7 +948,7 @@ skip_run:
         if (IsVerbose())
           HumanOut() << "unserialized.\n";
 
-        HumanOut() << llvm::formatv(" jv.Binaries.size()={0}\n", jv.Binaries.size());
+        HumanOut() << llvm::formatv(" jv.Binaries.size()={0}\n", jv.Binaries.size()).str();
       }
 
       for (const binary_t &binary : jv.Binaries) {
@@ -966,13 +966,13 @@ skip_run:
         std::string new_chrooted_path = chrooted_path.string() + ".new";
 
         if (IsVerbose())
-          HumanOut() << llvm::formatv("receiving {0}\n", chrooted_path.c_str());
+          HumanOut() << llvm::formatv("receiving {0}\n", chrooted_path.c_str()).str();
 
         ssize_t ret = robust::receive_file_with_size(remote_fd.get(), new_chrooted_path.c_str(), 0777);
         if (ret < 0) {
           HumanOut()
               << llvm::formatv("failed to receive file {0} from remote: {1}\n",
-                               chrooted_path.c_str(), strerror(-ret));
+                               chrooted_path.c_str(), strerror(-ret)).str();
           return 1;
         }
 
@@ -981,7 +981,7 @@ skip_run:
           HumanOut() << llvm::formatv("rename of {0} to {1} failed: {2}\n",
                                       new_chrooted_path.c_str(),
                                       chrooted_path.c_str(),
-                                      strerror(err));
+                                      strerror(err)).str();
         }
       }
 
@@ -1106,7 +1106,7 @@ skip_run:
         if (ret < 0) {
           HumanOut() << llvm::formatv(
               "failed to receive runtime {0} from remote: {1}\n",
-              rt_path.c_str(), strerror(-ret));
+              rt_path.c_str(), strerror(-ret)).str();
           return 1;
         }
       } else
@@ -1122,7 +1122,7 @@ skip_run:
         if (ret < 0) {
           HumanOut() << llvm::formatv(
               "failed to receive runtime {0} from remote: {1}\n",
-              rt_path.c_str(), strerror(-ret));
+              rt_path.c_str(), strerror(-ret)).str();
           return 1;
         }
 
@@ -1202,7 +1202,7 @@ skip_run:
         if (ret < 0) {
           HumanOut() << llvm::formatv(
               "failed to receive runtime {0} from remote: {1}\n",
-              dfsan_rt_path.c_str(), strerror(-ret));
+              dfsan_rt_path.c_str(), strerror(-ret)).str();
           return 1;
         }
 
@@ -1247,7 +1247,7 @@ skip_run:
           std::string binary_filename = fs::path(b.path_str()).filename().string();
 
           if (IsVeryVerbose())
-            HumanOut() << llvm::formatv("{0}'s soname is {1}\n", b.path_str(), soname);
+            HumanOut() << llvm::formatv("{0}'s soname is {1}\n", b.path_str(), soname).str();
 
           if (binary_filename != soname) {
             fs::path dst = chrooted_path.parent_path() / soname;

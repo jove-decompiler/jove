@@ -212,8 +212,7 @@ ssize_t BootstrapTool::peek(const taddr_t src,
                             const size_t len) {
   auto peek_using_proc_mem = [&](void) -> bool {
     scoped_fd &fd = mem_for_child();
-    if (unlikely(!fd))
-      return false;
+    aassert(fd);
 
     size_t n = 0;
     while (n != len) {
@@ -226,16 +225,22 @@ ssize_t BootstrapTool::peek(const taddr_t src,
         continue;
       }
 
-      if (ret == 0)
-        return false;
+      if constexpr (Throw) {
+        aassert(ret != 0);
+      } else {
+        if (ret == 0)
+          return false;
+      }
 
-      aassert(ret < 0);
       const int err = errno;
+      aassert(ret < 0);
 
       if (err == EINTR)
         continue;
 
-      if (err == EIO)
+      if constexpr (Throw)
+        throw std::runtime_error(std::string("peek failed: ") + strerror(err));
+      else
         return false;
     }
 
@@ -254,9 +259,6 @@ ssize_t BootstrapTool::peek(const taddr_t src,
       peek_using_process_vm() ||
       peek_using_peekdata())
     return len;
-
-  if constexpr (Throw)
-    throw ptrace::tracer_exception(EIO, src);
 
   abort();
 }
@@ -367,7 +369,7 @@ int BootstrapTool::Run(void) {
                                                                                \
     if (::sigaction(sig, &sa, nullptr) < 0) {                                  \
       int err = errno;                                                         \
-      HumanOut() << llvm::formatv("sigaction failed: {0}\n", strerror(err));   \
+      HumanOut() << llvm::formatv("sigaction failed: {0}\n", strerror(err)).str(); \
     }                                                                          \
   } while (0)
 
@@ -574,7 +576,8 @@ int BootstrapTool::Run(void) {
   symbolizer = std::make_unique<symbolizer_t>(jv, locator(), opts.Addr2Line);
   }
   E = std::make_unique<explorer_t<IsToolMT, IsToolMinSize>>(
-      jv_file, jv, *disas, std::max<unsigned>(GetVerbosityLevel(), 1u));
+      jv_file, jv, *disas, 0);
+//E->SetVerbosityLevel(0); /* STFU */
   emulator = std::make_unique<ptrace_emulator_t>(*this, *disas);
   emulator->SetVerbosityLevel(GetVerbosityLevel());
   E->set_newbb_proc(std::bind(&BootstrapTool::on_new_basic_block, this,
@@ -638,6 +641,9 @@ int BootstrapTool::Run(void) {
 void BootstrapTool::Reset(void) {
   Engaged = true;
 
+  //
+  // forget what we think we know
+  //
   {
   auto e_lck = safe_trapmap.exclusive_access();
   safe_trapmap.m.clear();
@@ -653,6 +659,7 @@ void BootstrapTool::Reset(void) {
   children.set.clear();
 #endif
   children.mem_fdmap.clear();
+  children.maps_fdmap.clear();
   children.is_target_map.clear();
   children_syscall_state_map.clear();
 
@@ -664,6 +671,9 @@ void BootstrapTool::Reset(void) {
   emulator->fs_base = ~0ul;
   emulator->fs_base = ~0ul;
 #endif
+
+  for_each_binary(jv, [&](binary_t &b) { state.for_binary<BootstrapTool>(b).Reset(); });
+
 }
 
 taddr_t BootstrapTool::pc_of_offset(taddr_t off, const binary_t &b) {
@@ -899,7 +909,7 @@ again:
                                   new_child).str());
 
 //            sig = SIGSTOP;
-              forked.insert(new_child);
+              this->forked.insert(new_child);
               break;
             }
             case PTRACE_EVENT_CLONE: {
@@ -931,6 +941,9 @@ again:
 
                 new_pid = child;
               }
+
+              if (opts.PrintPtraceEvents)
+                msg(llvm::formatv("<PTRACE_EVENT_EXEC> [{0}]\n", new_pid).str());
 
               std::string exe_path;
               exe_path.resize(2 * PATH_MAX);
@@ -987,9 +1000,7 @@ again:
 
               }
 
-              if (opts.PrintPtraceEvents)
-                msg(llvm::formatv("<PTRACE_EVENT_EXEC> \"{0}\" [{1}]\n", exe_path, new_pid).str());
-              else if (IsVerbose())
+              if (IsVerbose())
                 msg(llvm::formatv("tracee {0} exec'd {1}\n", new_pid, exe_path).str());
 
               //
@@ -1020,9 +1031,14 @@ again:
               if (!is_child_target(child))
                 Engaged = false;
 
-              if (fs::equivalent(locator().wine_server(IsTarget32), exe_path)) {
+              try {
+
+              const std::string path_to_wine_server = locator().wine_server(IsTarget32);
+              const std::string path_to_wine_preloader = locator().wine_preloader(IsTarget32);
+
+              if (fs::equivalent(path_to_wine_server, exe_path)) {
                 ShouldDetach = true;
-              } else if (fs::equivalent(locator().wine_preloader(IsTarget32), exe_path)) {
+              } else if (fs::equivalent(path_to_wine_preloader, exe_path)) {
                 aassert(args.size() >= 3);
 
                 if (!fs::equivalent(args.at(2), jv.Binaries.at(0).path_str())) {
@@ -1036,11 +1052,25 @@ again:
                 }
               }
 
+              } catch (const std::exception &) {}
+
               if (ShouldDetach) {
                 Engaged = false;
                 DetachFromChild();
               } else if (Engaged) {
-                ScanAddressSpace(child, true);
+                if (has_ProcMapQuery) {
+                  aassert(UpdateVM(child));
+
+                  ptrace::tracee_state_t state;
+                  state.get(child);
+                  const auto pc = state.program_counter();
+                  if (IsVerbose())
+                    HumanOut() << "exec'd program at " << description_of_program_counter(pc) << '\n';
+
+                  aassert(is_binary_index_valid(binary_at_program_counter(child, pc)));
+                } else {
+                  ScanAddressSpace(child, true);
+                }
 
                 if (opts.ShowMeOnExec.size() == 1)
                   ShowMe(opts.ShowMeOnExec.front());
@@ -1945,7 +1975,8 @@ bool BootstrapTool::on_breakpoint(pid_t child,
   auto &TargetICFG = TargetBinary.Analysis.ICFG;
 
   auto &x = state.for_binary<BootstrapTool>(TargetBinary);
-  assert(x.Loaded()); /* XXX this is important */
+  aassert_msg(x.Loaded(), [&](void) -> std::string { return TargetBinary.Name.c_str(); }); /* XXX this is important */
+//aassert_msg(x.HasLoadAddr(), [&](void) -> std::string { return TargetBinary.Name.c_str(); }); /* XXX this is important */
 
   binary_t &binary = jv.Binaries.at(BIdx);
 
@@ -2105,7 +2136,7 @@ bool BootstrapTool::on_breakpoint(pid_t child,
         "on_breakpoint failed: {0} [target: {1}+{2:x} ({3:x}) binary.LoadAddr: {4:x}]\n",
         what, fs::path(TargetBinary.Name.c_str()).filename().string(),
         va_of_pc(TargetPC, TargetBinary), TargetPC,
-        x.LoadAddr);
+        x.LoadAddr).str();
 
     if (IsVerbose())
       HumanOut() << ProcMapsForPid(child);
@@ -2152,20 +2183,36 @@ std::pair<int, int> extract_fd_and_off(std::string_view s) {
 
 taddr_t BootstrapTool::compute_load_address(const binary_t &b,
                                             const binary_state_t &x,
-                                            const taddr_t the_vma_start,
-                                            const taddr_t the_file_offset) {
-  //
-  // assuming that there exists a bijection between sections and vma's...
-  //
+/*                                          const taddr_t the_vma_start,      */
+                                            const taddr_t the_file_offset,
+                                            const taddr_t the_pc) {
   auto &svec = x.cb.second.svec;
   const auto &omap = x.cb.second.omap;
   auto it = intvl_map_find(x.cb.second.omap, the_file_offset);
-  aassert(it != omap.end());
+  aassert_msg(it != omap.end(), [&](void) -> std::string { return std::to_string(the_file_offset); } );
   auto &section = svec[(*it).second];
 
+  const taddr_t Addr = section.addr() + (the_file_offset - section.off());
+
+#if 0
   const taddr_t LoadAddr =
       the_vma_start -
       (align_down_pow2_known<taddr_t, JOVE_PAGE_SIZE>(section.addr()) - x.bounds.first);
+#else
+  const taddr_t LoadAddr = the_pc - (Addr - x.bounds.first);
+#endif
+
+#if 0
+  llvm::errs()
+      << llvm::format_hex(the_pc, 18) << " the_pc\n"
+      << llvm::format_hex(the_vma_start, 18) << " the_vma_start\n"
+      << llvm::format_hex(the_file_offset, 18) << " the_file_offset\n"
+      << llvm::format_hex(section.addr(), 18) << " section.addr()\n"
+      << llvm::format_hex(section.off(), 18) << " section.off()\n"
+      << llvm::format_hex(x.bounds.first, 18) << " bounds.first\n"
+      << llvm::format_hex(Addr, 18) << " Addr\n"
+      << llvm::format_hex(LoadAddr, 18) << " LoadAddr\n";
+#endif
 
   return LoadAddr;
 }
@@ -2178,6 +2225,13 @@ void BootstrapTool::ScanAddressSpace(pid_t child, bool VMUpdate) {
     if (!UpdateVM(child))
       WithColor::warning() << "failed to update view of /proc/<PID>/maps\n";
   }
+
+  if (has_ProcMapQuery) {
+    aassert(false);
+    return;
+  }
+
+  aassert(false);
 
   //
   // forget what we think we know
@@ -2223,7 +2277,8 @@ void BootstrapTool::ScanAddressSpace(pid_t child, bool VMUpdate) {
 
       auto &x = state.for_binary<BootstrapTool>(b);
 
-      x.LoadAddr = compute_load_address(b, x, vma_start, off);
+      aassert(false);
+      x.LoadAddr = compute_load_address(b, x, off, vma_start /* FIXME */);
       if (!x.Loaded()) {
         x.NumSectionsLoaded.store(x.cb.second.amap.size(), std::memory_order_relaxed); /* FIXME */
         on_binary_loaded(child, b);
@@ -2316,9 +2371,10 @@ void BootstrapTool::on_binary_loaded(pid_t child, const binary_t &binary) {
 
 binary_index_t BootstrapTool::found_binary(const binary_t &b,
                                            binary_state_t &x,
-                                           const taddr_t the_vma_start,
-                                           const taddr_t the_file_offset) {
-  x.LoadAddr = compute_load_address(b, x, the_vma_start, the_file_offset);
+                                           const taddr_t the_file_offset,
+                                           const taddr_t the_pc,
+                                           const taddr_t the_vma_start) {
+  x.LoadAddr = compute_load_address(b, x, the_file_offset, the_pc);
 
   if (unlikely(x.Skip))
     return invalid_binary_index;
@@ -2357,7 +2413,7 @@ binary_index_t BootstrapTool::found_binary(const binary_t &b,
                   return;
                 }
 
-                if (IsVeryVerbose())
+                if (IsVerbose())
                   out << (fmt("testing for section at %#lx\n") % pc).str();
 
                 char name[PATH_MAX];
@@ -2381,6 +2437,7 @@ binary_index_t BootstrapTool::found_binary(const binary_t &b,
                 q.build_id_addr = 0;
 
                 scoped_fd &fd = maps_for_child();
+                aassert(fd);
                 int ret = ProcMapQuery::get(fd.get(), q);
                 if (likely(ret == 0)) {
                   if (IsVerbose())
@@ -2415,7 +2472,7 @@ binary_index_t BootstrapTool::found_binary(const binary_t &b,
                   on_section_loaded(_child, b, section);
                 } else {
                   if (IsVeryVerbose())
-                    out << "ProcMapQuery::get() failed: " << strerror(-ret);
+                    out << llvm::formatv("ProcMapQuery::get() failed: {0}\n{1}\n", strerror(-ret), ProcMapsForPid(_child)).str();
                 }
               }));
 
@@ -2713,7 +2770,7 @@ void BootstrapTool::scan_rtld_link_map(pid_t child) {
                                   (void *)rdbg.r_map,
                                   (void *)rdbg.r_brk,
                                   (void *)rdbg.r_state,
-                                  (void *)rdbg.r_ldbase);
+                                  (void *)rdbg.r_ldbase).str();
 
   if (IsVerbose()) {
     WARN_ON(rdbg.r_state != r_debug::RT_CONSISTENT &&
@@ -2750,7 +2807,7 @@ void BootstrapTool::scan_rtld_link_map(pid_t child) {
                                   s,
                                   (void *)lm.l_prev,
                                   (void *)lm.l_next,
-                                  (void *)lm.l_ld);
+                                  (void *)lm.l_ld).str();
 
     if (!s.empty() && s.front() == '/' && fs::exists(s)) {
       ignore_exception([&]() { BinaryFromPath<true>(child, s.c_str()); });
@@ -2922,7 +2979,7 @@ void BootstrapTool::on_return(pid_t child,
     if (unlikely(!is_basic_block_index_valid(BBIdx))) {
       if (IsVerbose())
         HumanOut() << llvm::formatv("on_return: unknown AddrOfRet @ {0}",
-                                    description_of_program_counter(pc, true));
+                                    description_of_program_counter(pc, true)).str();
       return;
     }
 
@@ -3095,7 +3152,7 @@ binary_index_t BootstrapTool::binary_at_program_counter(pid_t child,
           if (x.Loaded())
             return index_of_binary(b, jv);
 
-          return this->found_binary(b, x, the_start, the_off);
+          return this->found_binary(b, x, the_off, pc, the_start);
         };
 
         const char front_ch = name[0];
@@ -3163,7 +3220,7 @@ binary_index_t BootstrapTool::binary_at_program_counter(pid_t child,
       if (IsVerbose())
       HumanOut() << llvm::formatv(
           "binary_at_program_counter: unknown code @ {0}\n",
-          description_of_program_counter(pc, true));
+          description_of_program_counter(pc, true)).str();
       return invalid_binary_index;
     }
   }

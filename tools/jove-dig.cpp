@@ -227,7 +227,7 @@ void CodeDigger::RecoverLoop(int recover_fd) {
     } catch (const std::exception &e) {
       HumanOut() << llvm::formatv(
           __ANSI_RED "failed to recover: {0}" __ANSI_NORMAL_COLOR "\n",
-          e.what());
+          e.what()).str();
       break;
     }
   }
