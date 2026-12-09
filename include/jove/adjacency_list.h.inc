@@ -115,14 +115,14 @@ struct ip_adjacency_list : public ip_base_rw_accessible<MT, Spin> {
 
 #define ____shared_vert____(ShouldLock, Mutex)                                 \
   [[maybe_unused]]                                                             \
-  typename std::conditional<ShouldLock && MT,                                  \
+  typename std::conditional<(ShouldLock) && MT,                                \
                             typename VertexProperty::mt_shared_lock_guard,     \
                             nop_t>::type                                       \
   UNIQUE_VAR_NAME(__s_lck)(Mutex)
 
 #define ____exclusive_vert____(ShouldLock, Mutex)                              \
   [[maybe_unused]]                                                             \
-  typename std::conditional<ShouldLock && MT,                                  \
+  typename std::conditional<(ShouldLock) && MT,                                \
                             typename VertexProperty::mt_exclusive_lock_guard,  \
                             nop_t>::type                                       \
   UNIQUE_VAR_NAME(__e_lck)(Mutex)
@@ -276,7 +276,7 @@ struct ip_adjacency_list : public ip_base_rw_accessible<MT, Spin> {
     }
   }
 
-  template <bool L = true>
+  template <bool L = true, bool D = false /* lock V2 (even if !L) */>
   std::pair<edge_descriptor, bool> add_edge(vertex_descriptor V1,
                                             vertex_descriptor V2) {
     OutEdgeIter it;
@@ -314,14 +314,14 @@ struct ip_adjacency_list : public ip_base_rw_accessible<MT, Spin> {
             ____stored_vert____(V2, pvp2, psv2);
             auto &iedges = psv2->m_in_edges;
 
-            ____exclusive_vert____(L, pvp2->mtx);
+            ____exclusive_vert____(L || D, pvp2->mtx);
             boost::graph_detail::push(iedges, StoredEdge(V1));
           }
         } else {
           ____stored_vert____(V2, pvp2, psv2);
           auto &iedges = psv2->m_in_edges;
 
-          ____exclusive_vert____(L, pvp2->mtx);
+          ____exclusive_vert____(L || D, pvp2->mtx);
           boost::tie(it, inserted) =
               boost::graph_detail::push(iedges, StoredEdge(V1));
 
