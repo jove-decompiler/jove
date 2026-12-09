@@ -348,6 +348,14 @@ public:
       ICFG.template clear_out_edges<false>(bb_1);
       ICFG.template add_edge<false>(bb_1, bb_2);
 
+      {
+        //
+        // edges from bb_1 now point from bb_2
+        //
+        for (bb_t bb : to_bb_vec)
+          ICFG.template add_edge<false>(bb_2, bb);
+      }
+
       bbprop_1.pDynTargets.exchange(nullptr, boost::memory_order_relaxed);
     });
 
@@ -355,12 +363,6 @@ public:
       bbprop_t::exclusive_lock_guard<MT> e_lck(boost::move(e_lck_bb));
 
       bbprop_2.pDynTargets.store(pDynTargets, boost::memory_order_relaxed);
-
-      //
-      // edges from bb_1 now point from bb_2
-      //
-      for (bb_t bb : to_bb_vec)
-        ICFG.template add_edge<false>(bb_2, bb);
 
       if constexpr (WithOnBlockProc)
         obp(bb_2, bbprop_2);
