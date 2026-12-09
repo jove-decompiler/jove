@@ -2092,7 +2092,7 @@ bool BootstrapTool::on_breakpoint(pid_t child,
                 assert(bbprop.Term.Type == TERMINATOR::INDIRECT_JUMP);
 
                 bool res = TargetICFG
-                               .add_edge<false, true>(
+                               .add_edge<false>(
                                    binary.Analysis.ICFG.vertex<false>(TheBBIdx),
                                    TargetBB)
                                .second;
