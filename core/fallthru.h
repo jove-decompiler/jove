@@ -86,4 +86,83 @@ static inline Result fallthru_nopub(binary_base_t<MT, MinSize> &b,
                                     OnBlock &&on_block) {
   return fallthru_impl<Result, false, MT>(b, BBIdx, std::forward<OnBlock>(on_block));
 }
+
+template <typename OnInsert, bool MT, bool MinSize>
+static bool
+add_edge_fallthru(binary_base_t<MT, MinSize> &b,
+                  basic_block_index_t SrcBBIdx,
+                  basic_block_index_t DstBBIdx,
+                  OnInsert &&on_insert) {
+  auto &ICFG = b.Analysis.ICFG;
+
+  const auto DstBB = basic_block_of_index(DstBBIdx, ICFG);
+
+  std::optional<basic_block_index_t> MaybeRetryBBIdx;
+
+  auto do_add_edge = [&](basic_block_index_t TheBBIdx) -> bool {
+    return ICFG.template add_edge<false>(ICFG.template vertex<false>(TheBBIdx), DstBB).second;
+  };
+
+  bool res = fallthru<bool>(
+      b, SrcBBIdx,
+      [&](bbprop_t &bbprop, basic_block_index_t TheBBIdx) -> bool {
+        if (unlikely(TheBBIdx > DstBBIdx)) {
+          MaybeRetryBBIdx = TheBBIdx;
+          return false;
+        }
+
+        bool inserted;
+
+        if (TheBBIdx == DstBBIdx) {
+          // Self-edge: fallthru() already holds the required lock.
+          inserted = do_add_edge(TheBBIdx);
+        } else {
+          auto e_lck = ICFG[DstBB].template exclusive_access<MT>();
+
+          inserted = do_add_edge(TheBBIdx);
+        }
+
+        if (inserted)
+          on_insert(bbprop, TheBBIdx);
+
+        return inserted;
+      });
+
+  if (likely(!MaybeRetryBBIdx.has_value()))
+    return res;
+  const auto RetryBBIdx = *MaybeRetryBBIdx;
+
+  //
+  // Slow path: the source index exceeds the destination index.
+  //
+  // All subsequent fallthrough successors necessarily have
+  // indices greater than RetryBBIdx, so we can safely hold
+  // the destination lock throughout the traversal.
+  //
+  auto e_lck = ICFG[DstBB].template exclusive_access<MT>();
+
+  return fallthru<bool>(
+      b, RetryBBIdx,
+      [&](bbprop_t &bbprop, basic_block_index_t TheBBIdx) -> bool {
+        assert(TheBBIdx >= RetryBBIdx);
+        assert(TheBBIdx > DstBBIdx);
+
+        const bool inserted = do_add_edge(TheBBIdx);
+        e_lck.unlock();
+
+        if (inserted)
+          on_insert(bbprop, TheBBIdx);
+
+        return inserted;
+      });
+}
+
+template <bool MT, bool MinSize>
+static bool add_edge_fallthru(binary_base_t<MT, MinSize> &b,
+                              basic_block_index_t SrcBBIdx,
+                              basic_block_index_t DstBBIdx) {
+  return add_edge_fallthru(b, SrcBBIdx, DstBBIdx,
+                           [](bbprop_t &, basic_block_index_t) -> void {});
+}
+
 }

@@ -2084,23 +2084,16 @@ bool BootstrapTool::on_breakpoint(pid_t child,
               TargetBinary, x.cb, va_of_pc(TargetPC, TargetBinary));
 
           assert(is_basic_block_index_valid(TargetBBIdx));
+          assert(BIdx == Target.BIdx);
+
           bb_t TargetBB = basic_block_of_index(TargetBBIdx, TargetICFG);
 
-          Target.isNew = fallthru<bool>(
-              binary, BBIdx,
-              [&](bbprop_t &bbprop, basic_block_index_t TheBBIdx) -> bool {
+          Target.isNew = add_edge_fallthru(
+              binary, BBIdx, TargetBBIdx,
+              [&](bbprop_t &bbprop, basic_block_index_t TheBBIdx) -> void {
                 assert(bbprop.Term.Type == TERMINATOR::INDIRECT_JUMP);
 
-                bool res = TargetICFG
-                               .add_edge<false>(
-                                   binary.Analysis.ICFG.vertex<false>(TheBBIdx),
-                                   TargetBB)
-                               .second;
-
-                if (res)
-                  eager_invalidate_block(bbprop, binary);
-
-                return res;
+                eager_invalidate_block(bbprop, binary);
               });
 
           ControlFlow.IsGoto = true;
