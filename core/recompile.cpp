@@ -379,6 +379,15 @@ int recompiler_t<MT, MinSize>::go(
   }
   else
   {
+    {
+      fs::path chrooted_path =
+          path_to_output / "usr" / "lib64" / "libjove_rt.so";
+
+      fs::create_directories(chrooted_path.parent_path());
+      fs::copy_file(locator().runtime_so(options.RuntimeMT), chrooted_path,
+                    fs::copy_options::overwrite_existing);
+    }
+
     fs::path chrooted_path =
         path_to_output / "usr" / "lib" / "libjove_rt.so";
 
