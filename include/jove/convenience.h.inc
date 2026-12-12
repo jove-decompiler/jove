@@ -68,17 +68,27 @@ constexpr
 void for_each_binary(_ExecutionPolicy &&__exec,
                      jv_base_t<MT, MinSize> &jv,
                      Proc proc) {
+  unsigned N = jv.Binaries.size();
+
+  auto BIdxBegin = boost::iterators::counting_iterator<unsigned>(0);
+  auto BIdxEnd = boost::iterators::counting_iterator<unsigned>(N);
+
   std::for_each(std::forward<_ExecutionPolicy>(__exec),
-                jv.Binaries.begin(),
-                jv.Binaries.end(),
-                proc);
+                BIdxBegin,
+                BIdxEnd,
+                [&](unsigned i) -> void { proc(jv.Binaries.at(i)); });
 }
 
 template <bool MT, bool MinSize, class Proc>
 constexpr void for_each_binary(jv_base_t<MT, MinSize> &jv, Proc proc) {
-  std::for_each(jv.Binaries.begin(),
-                jv.Binaries.end(),
-                proc);
+  unsigned N = jv.Binaries.size();
+
+  auto BIdxBegin = boost::iterators::counting_iterator<unsigned>(0);
+  auto BIdxEnd = boost::iterators::counting_iterator<unsigned>(N);
+
+  std::for_each(BIdxBegin,
+                BIdxEnd,
+                [&](unsigned i) -> void { proc(jv.Binaries.at(i)); });
 }
 
 template <bool MT, bool MinSize, class _ExecutionPolicy, class Proc>
@@ -86,17 +96,27 @@ constexpr
 void for_each_binary(_ExecutionPolicy &&__exec,
                      const jv_base_t<MT, MinSize> &jv,
                      Proc proc) {
+  unsigned N = jv.Binaries.size();
+
+  auto BIdxBegin = boost::iterators::counting_iterator<unsigned>(0);
+  auto BIdxEnd = boost::iterators::counting_iterator<unsigned>(N);
+
   std::for_each(std::forward<_ExecutionPolicy>(__exec),
-                jv.Binaries.begin(),
-                jv.Binaries.end(),
-                proc);
+                BIdxBegin,
+                BIdxEnd,
+                [&](unsigned i) -> void { proc(jv.Binaries.at(i)); });
 }
 
 template <bool MT, bool MinSize, class Proc>
 constexpr void for_each_binary(const jv_base_t<MT, MinSize> &jv, Proc proc) {
-  std::for_each(jv.Binaries.begin(),
-                jv.Binaries.end(),
-                proc);
+  unsigned N = jv.Binaries.size();
+
+  auto BIdxBegin = boost::iterators::counting_iterator<unsigned>(0);
+  auto BIdxEnd = boost::iterators::counting_iterator<unsigned>(N);
+
+  std::for_each(BIdxBegin,
+                BIdxEnd,
+                [&](unsigned i) -> void { proc(jv.Binaries.at(i)); });
 }
 
 template <bool MT, bool MinSize, class _ExecutionPolicy, class Pred, class Proc>
@@ -105,10 +125,16 @@ void for_each_binary_if(_ExecutionPolicy &&__exec,
                         jv_base_t<MT, MinSize> &jv,
                         Pred pred,
                         Proc proc) {
+  unsigned N = jv.Binaries.size();
+
+  auto BIdxBegin = boost::iterators::counting_iterator<unsigned>(0);
+  auto BIdxEnd = boost::iterators::counting_iterator<unsigned>(N);
+
   for_each_if(std::forward<_ExecutionPolicy>(__exec),
-              jv.Binaries.begin(),
-              jv.Binaries.end(),
-              pred, proc);
+              BIdxBegin,
+              BIdxEnd,
+              [&](unsigned i) -> bool { return pred(jv.Binaries.at(i)); },
+              [&](unsigned i) -> void { proc(jv.Binaries.at(i)); });
 }
 
 template <bool MT, bool MinSize, class _ExecutionPolicy, class Pred, class Proc>
@@ -117,26 +143,44 @@ void for_each_binary_if(_ExecutionPolicy &&__exec,
                         const jv_base_t<MT, MinSize> &jv,
                         Pred pred,
                         Proc proc) {
+  unsigned N = jv.Binaries.size();
+
+  auto BIdxBegin = boost::iterators::counting_iterator<unsigned>(0);
+  auto BIdxEnd = boost::iterators::counting_iterator<unsigned>(N);
+
   for_each_if(std::forward<_ExecutionPolicy>(__exec),
-              jv.Binaries.begin(),
-              jv.Binaries.end(),
-              pred, proc);
+              BIdxBegin,
+              BIdxEnd,
+              [&](unsigned i) -> bool { return pred(jv.Binaries.at(i)); },
+              [&](unsigned i) -> void { proc(jv.Binaries.at(i)); });
 }
 
 template <bool MT, bool MinSize, class Pred, class Proc>
 constexpr
 void for_each_binary_if(jv_base_t<MT, MinSize> &jv, Pred pred, Proc proc) {
-  for_each_if(jv.Binaries.begin(),
-              jv.Binaries.end(),
-              pred, proc);
+  unsigned N = jv.Binaries.size();
+
+  auto BIdxBegin = boost::iterators::counting_iterator<unsigned>(0);
+  auto BIdxEnd = boost::iterators::counting_iterator<unsigned>(N);
+
+  for_each_if(BIdxBegin,
+              BIdxEnd,
+              [&](unsigned i) -> bool { return pred(jv.Binaries.at(i)); },
+              [&](unsigned i) -> void { proc(jv.Binaries.at(i)); });
 }
 
 template <bool MT, bool MinSize, class Pred, class Proc>
 constexpr
 void for_each_binary_if(const jv_base_t<MT, MinSize> &jv, Pred pred, Proc proc) {
-  for_each_if(jv.Binaries.begin(),
-              jv.Binaries.end(),
-              pred, proc);
+  unsigned N = jv.Binaries.size();
+
+  auto BIdxBegin = boost::iterators::counting_iterator<unsigned>(0);
+  auto BIdxEnd = boost::iterators::counting_iterator<unsigned>(N);
+
+  for_each_if(BIdxBegin,
+              BIdxEnd,
+              [&](unsigned i) -> bool { return pred(jv.Binaries.at(i)); },
+              [&](unsigned i) -> void { proc(jv.Binaries.at(i)); });
 }
 
 template <bool MT, bool MinSize, class _ExecutionPolicy, class Proc>
