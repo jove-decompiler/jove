@@ -1670,6 +1670,7 @@ bool BootstrapTool::handle_breakpoint(ptrace::target_tracee_state_t &tracee_stat
   // This is trickier if we have .text relocations, because we need the
   // instruction that exists *after* the relocation, for correct emulation.
   //
+  // FIXME
   // jv_shared_state_t. <-- lazy
   // shared_state.for_basic_block().insn;
   //
