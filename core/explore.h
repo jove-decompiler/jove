@@ -860,7 +860,7 @@ public:
     if (unlikely(Speculative)) {
       ICFG.add_edge(bb, basic_block_of_index(SuccBBIdx, b));
     } else {
-      auto s_lck_bbmap = b.BBMap.shared_access();
+//    auto s_lck_bbmap = b.BBMap.shared_access();
 
       ICFG.template add_edge<MT>(basic_block_at_address(TermAddr, b),
                                  basic_block_of_index(SuccBBIdx, b));
