@@ -703,23 +703,20 @@ void BootstrapTool::Reset(void) {
   emulator->fs_base = ~0ul;
 #endif
 
+  /* TODO for each in Loaded */
+  for_each_binary(jv, [&](binary_t &b) { state.for_binary<BootstrapTool>(b).Reset(); });
+  for_each_binary(initial_jv0, [&](auto &b) { initial_state.for_binary<BootstrapTool>(b).Reset(); });
+
   const pid_t consumer_pid = this->_producer.consumer_pid;
   if (opts.BpfBreakpoints && consumer_pid) {
     //
     // we are the producer.
     //
-    for_each_binary(jv, [&](binary_t &b) { state.for_binary<BootstrapTool>(b).Reset(); });
-
     aassert(pidfd_send_signal(this->_producer.consumer_pidfd.get(), SIGRTMIN, nullptr, 0) == 0);
 
     const int fd = _producer.fd.get();
     uint32_t N = UINT32_MAX;
     robust::write(fd, &N, sizeof(N));
-  } else {
-    //
-    // we are the consumer.
-    //
-    for_each_binary(initial_jv0, [&](auto &b) { initial_state.for_binary<BootstrapTool>(b).Reset(); });
   }
 }
 
@@ -1395,13 +1392,13 @@ again:
               // dependent on the tracee's state.
               //
               this->Reset(); /* right arch is assumed */
-              {
+              const pid_t consumer_pid = this->_producer.consumer_pid;
+              if (opts.BpfBreakpoints && consumer_pid) {
                 int ret = _jove_sys_ptrace(PTRACE_BPF_SET_RINGBUF, _child.load(std::memory_order_relaxed), this->bpf_ringbuffer_fd.get(), 0);
                 aassert_msg(ret == 0, [&](void) -> std::string { return strerror(-ret); });
               }
 
-              ConsumerLoaded_t LoadedFirst(0, 0);
-              const pid_t consumer_pid = this->_producer.consumer_pid;
+              ConsumerLoaded_t LoadedFirst(0, std::numeric_limits<taddr_t>::max());
 
               BOOST_SCOPE_DEFER [&] {
                 if (opts.BpfBreakpoints && consumer_pid) {
@@ -2567,9 +2564,7 @@ void BootstrapTool::on_new_basic_block(binary_t &b,
   if (!ShouldTrapTerminator(bbprop.Term.Type))
     return; /* N/A */
 
-  try {
-  place_breakpoint_in_block(b, bbprop, BBIdx);
-  } catch (...) {}
+  place_breakpoint_in_block<true>(b, bbprop, BBIdx);
 }
 
 void BootstrapTool::on_new_function(binary_t &b, function_t &f) {}
@@ -2609,7 +2604,7 @@ void BootstrapTool::place_breakpoint_in_block(binary_t &b,
   {
     auto e_lck = safe_trapmap.exclusive_access();
     auto trapped_pair = safe_trapmap.m.try_emplace(
-        termpc, *emulator, BIdx, termpc, TermAddr, x.Bin().get(), Write);
+        termpc, *emulator, BIdx, termpc, TermAddr, x.Bin().get(), Write && opts.BpfBreakpoints);
     aassert(trapped_pair.second);
 
     trapped_t::essential_t &essential = (*trapped_pair.first).second.essential;
@@ -2632,7 +2627,7 @@ void BootstrapTool::place_breakpoint_in_block(binary_t &b,
 #else
   /* FIXME (mips32/mips64, since we do differently for returns) */
   scoped_fd &mem_fd = mem_for_child();
-  robust::pwrite(mem_fd.get(), TheTargetBrkpt(), TargetBrkptLen, termpc);
+  aassert(robust::pwrite(mem_fd.get(), TheTargetBrkpt(), TargetBrkptLen, termpc) == TargetBrkptLen);
 #endif
   }
 }
@@ -3386,6 +3381,10 @@ binary_index_t BootstrapTool::found_binary(const binary_t &b,
   scoped_iouring iouring;
 #endif
 
+  vvmsg("planting breakpoints in " +
+        std::to_string(NumSectionsLoaded.load(std::memory_order_relaxed)) +
+        " sections (" + std::string(b.Name.c_str()) + ")");
+
   auto &ICFG = b.Analysis.ICFG;
 
   scoped_fd &mem_fd = mem_for_child();
@@ -3449,7 +3448,7 @@ binary_index_t BootstrapTool::found_binary(const binary_t &b,
     {
       auto e_lck = safe_trapmap.exclusive_access();
       auto trapped_pair = safe_trapmap.m.try_emplace(
-          termpc, *emulator, BIdx, termpc, TermAddr, x.cb.first.get());
+          termpc, *emulator, BIdx, termpc, TermAddr, x.cb.first.get(), opts.BpfBreakpoints);
       if (!trapped_pair.second)
         return;
 
@@ -4099,13 +4098,17 @@ binary_index_t BootstrapTool::binary_at_program_counter(taddr_t pc) {
         const taddr_t the_end = q.vma_end;
         const taddr_t the_off = (pc - q.vma_start) + q.vma_offset;
         auto the_binary = [&](binary_index_t BIdx) -> binary_index_t {
-          if (!is_binary_index_valid(BIdx))
+          if (!is_binary_index_valid(BIdx)) {
+            vvmsg(name + std::string(" is unrecognized"));
             return invalid_binary_index;
+          }
 
           const binary_t &b = jv.Binaries.at(BIdx);
           binary_state_t &x = state.for_binary<BootstrapTool>(b);
-          if (x.Loaded())
+          if (x.Loaded()) {
+            vvmsg(name + std::string(" is already loaded"));
             return index_of_binary(b, jv);
+          }
 
           if (!x.HasLoadAddr())
             x.LoadAddr = compute_load_address(b, x, the_off, pc);

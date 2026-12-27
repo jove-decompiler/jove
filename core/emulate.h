@@ -125,7 +125,7 @@ struct __attribute__((packed)) trapped_t {
                      taddr_t termpc,
                      const taddr_t TermAddr,
                      B::ref,
-                     bool bpfbrk = true) noexcept(false);
+                     bool bpfbrk) noexcept(false);
 
   trapped_t(const trapped_t &) = delete;
   trapped_t(trapped_t &&other) : essential(other.essential) {}

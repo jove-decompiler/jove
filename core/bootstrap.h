@@ -771,7 +771,7 @@ public:
 
   void on_dynamic_linker_loaded(pid_t, const binary_index_t);
 
-  template <bool Write = true>
+  template <bool Write>
   void place_breakpoint_in_block(binary_t &, bbprop_t &, basic_block_index_t);
 
   // returns true if notrap_exception would be raised
