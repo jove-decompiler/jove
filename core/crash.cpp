@@ -74,6 +74,10 @@ static void crash_signal_handler(int no) {
 }
 
 void setup_crash_signal_handler(void) {
+#ifdef JOVE_TSAN
+  return;
+#endif
+
   const unsigned altstack_size = SIGSTKSZ;
 
   void *altstack = mmap(NULL, altstack_size, PROT_READ | PROT_WRITE,
@@ -104,24 +108,30 @@ void setup_crash_signal_handler(void) {
 }
 
 static void terminate_handler(void) {
-  try {
-    std::stringstream ss;
+  static const char rest[] = " thread called std::terminate()! attach a debugger...\n";
+
+  char msg[65 + sizeof(rest)];
+  memcpy(uint_to_string(_jove_sys_gettid(), msg, 10), rest, sizeof(rest));
+  size_t len = strlen(msg);
+
+  _jove_sys_setpriority(PRIO_PROCESS, 0, 7);
+
+  for (;;) {
+    if (robust::write(STDERR_FILENO, msg, len) != len)
+      robust::write(STDOUT_FILENO, msg, len);
+
+
     {
-#if 0
-      auto trace = boost::stacktrace::stacktrace::from_current_exception();
-      if (trace)
-        ss << trace;
-      else
-#endif
-        ss << "FAILED TO GET STACKTRACE!\n";
+      struct timespec ts;
+
+      if (_jove_sys_clock_gettime(CLOCK_MONOTONIC, (struct __kernel_timespec *)&ts) == 0) {
+        ts.tv_sec += 1;
+
+        do {} while (_jove_sys_clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, (struct __kernel_timespec *)&ts, NULL) == -EINTR);
+      }
     }
-    std::string s = ss.str();
-
-    std::cerr << s;
-    dump_to_somewhere(s.c_str());
-  } catch (...) {}
-
-  std::abort();
+  }
+  __builtin_unreachable();
 }
 
 void setup_crash_handler(void) { std::set_terminate(&terminate_handler); }
