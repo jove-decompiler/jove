@@ -7,8 +7,11 @@
 #endif
 
 #include "jove/config.h"
+#include "jove/target.h"
+#ifndef JOVE_BPF
 #include "jove/tcg.h"
 #ifdef __cplusplus
+#include "jove/cppstdlib.h"
 #include "jove/macros.h"
 #include "jove/constants.h"
 #include "jove/types.h"
@@ -100,9 +103,6 @@ class Binary;
 
 namespace jove {
 
-#include "jove/host.h.inc"
-#include "jove/target.h.inc"
-
 template <bool MT, bool MinSize>
 class explorer_t;
 template <bool MT, bool MinSize>
@@ -110,6 +110,7 @@ struct jv_base_t;
 template <bool MT, bool MinSize>
 struct binary_base_t;
 
+#include "jove/host.h.inc"
 #include "jove/addr.h.inc"
 #include "jove/terminator.h.inc"
 #include "jove/nop.h.inc"
@@ -1535,6 +1536,7 @@ public:
 } /* namespace jove */
 
 #endif /* __cplusplus */
+#endif /* JOVE_BPF */
 
 #undef IN_JOVE_H
 #endif /* JOVE_H */
