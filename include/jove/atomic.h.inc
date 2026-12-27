@@ -8,13 +8,15 @@ using ip_atomic_flag = boost::atomics::ipc_atomic_flag;
 
 template <typename T>
 class atomic_offset_ptr {
-  static constexpr uint64_t null = 1u;
+  using OffsetTy = uintptr_t;
 
-  ip_atomic<uint64_t> off = null;
+  static constexpr OffsetTy null = 1u;
+
+  ip_atomic<OffsetTy> off = null;
 
   void takeFrom(atomic_offset_ptr &other) noexcept {
-    const uint64_t newo = other.off.exchange(null, boost::memory_order_acquire);
-    const uint64_t oldo = off.exchange(newo, boost::memory_order_release);
+    const OffsetTy newo = other.off.exchange(null, boost::memory_order_acquire);
+    const OffsetTy oldo = off.exchange(newo, boost::memory_order_release);
 
     (void)oldo;
   }
@@ -40,34 +42,28 @@ public:
 
   T *load(boost::memory_order memoryOrder = boost::memory_order_seq_cst) const volatile noexcept {
     return static_cast<T *>(
-        boost::interprocess::ipcdetail::offset_ptr_to_raw_pointer(
+        boost::interprocess::ipcdetail::offset_ptr_to_raw_pointer_get(
             this, off.load(memoryOrder)));
   }
 
   void store(T *ptr,
              boost::memory_order memoryOrder = boost::memory_order_seq_cst) volatile noexcept {
-    off.store(
-        boost::interprocess::ipcdetail::offset_ptr_to_offset<std::uintptr_t>(
-            ptr, this),
-        memoryOrder);
+    off.store(boost::interprocess::ipcdetail::offset_ptr_to_offset_store<OffsetTy>(ptr, this), memoryOrder);
   }
 
   bool compare_exchange_strong(T *&expected, T *desired,
                                boost::memory_order success,
                                boost::memory_order failure) volatile noexcept {
 
-    uint64_t expected_off =
-        boost::interprocess::ipcdetail::offset_ptr_to_offset<std::uintptr_t>(
-            expected, this);
+    OffsetTy expected_off = boost::interprocess::ipcdetail::offset_ptr_to_offset_store<OffsetTy>(expected, this);
 
     bool res = off.compare_exchange_strong(
         expected_off,
-        boost::interprocess::ipcdetail::offset_ptr_to_offset<std::uintptr_t>(
-            desired, this),
+        boost::interprocess::ipcdetail::offset_ptr_to_offset_store<OffsetTy>(desired, this),
         success, failure);
 
     expected = static_cast<T *>(
-        boost::interprocess::ipcdetail::offset_ptr_to_raw_pointer(
+        boost::interprocess::ipcdetail::offset_ptr_to_raw_pointer_get(
             this, expected_off));
 
     return res;
@@ -75,14 +71,12 @@ public:
 
   T *exchange(T *desired, boost::memory_order order =
                               boost::memory_order_seq_cst) volatile noexcept {
-    uint64_t desired_off =
-        boost::interprocess::ipcdetail::offset_ptr_to_offset<std::uintptr_t>(
-            desired, this);
+    OffsetTy desired_off = boost::interprocess::ipcdetail::offset_ptr_to_offset_store<OffsetTy>(desired, this);
 
-    const uint64_t other_off = this->off.exchange(desired_off, order);
+    const OffsetTy other_off = this->off.exchange(desired_off, order);
     return static_cast<T *>(
-        boost::interprocess::ipcdetail::offset_ptr_to_raw_pointer(this,
-                                                                  other_off));
+        boost::interprocess::ipcdetail::offset_ptr_to_raw_pointer_get(
+            this, other_off));
   }
 };
 

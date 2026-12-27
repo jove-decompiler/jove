@@ -100,7 +100,7 @@ index e2c78a15..ecb87d49 100644
  
  #endif // BOOST_SERIALIZATION_SINGLETON_HPP
 diff --git a/src/extended_type_info_typeid.cpp b/src/extended_type_info_typeid.cpp
-index 335cc231..50f00c2e 100644
+index 535083d7..969cdf9d 100644
 --- a/src/extended_type_info_typeid.cpp
 +++ b/src/extended_type_info_typeid.cpp
 @@ -70,47 +70,51 @@ extended_type_info_typeid_0::is_equal(
@@ -143,19 +143,19 @@ index 335cc231..50f00c2e 100644
          // BOOST_ASSERT(! singleton<tkmap>::is_destroyed());
          if(! singleton<tkmap>::is_destroyed()){
              tkmap & x = singleton<tkmap>::get_mutable_instance();
- 
-             // remove all entries in map which corresponds to this type
-             // make sure that we don't use any invalidated iterators
-             while(true){
-                 const tkmap::iterator & it = x.find(this);
-                 if(it == x.end())
+             tkmap::iterator start = x.lower_bound(this);
+             const tkmap::iterator end = x.upper_bound(this);
+             // Entries compare equal when they describe the same type, and
+             // another module may well have registered that same type.  Erase
+             // this entry alone, as key_unregister does.
+             for(; start != end; ++start){
+                 if(this == *start){
+                     x.erase(start);
                      break;
-                 x.erase(it);
+                 }
              }
          }
-     }
-     m_ti = NULL;
-@@ -137,31 +141,33 @@ public:
+@@ -139,31 +143,33 @@ public:
          extended_type_info_typeid_0(NULL)
      { 
          // note absence of self register and key as this is used only as

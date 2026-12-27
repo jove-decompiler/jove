@@ -1,14 +1,8 @@
 diff --git a/include/boost/interprocess/detail/file_wrapper.hpp b/include/boost/interprocess/detail/file_wrapper.hpp
-index dc2fc7c..bbcc94f 100644
+index e3e1accf..9d1b0d48 100644
 --- a/include/boost/interprocess/detail/file_wrapper.hpp
 +++ b/include/boost/interprocess/detail/file_wrapper.hpp
-@@ -125,42 +125,43 @@ class file_wrapper
- 
-    //!Returns the name of the file
-    //!used in the constructor
-    bool get_size(offset_t &size) const;
- 
-    //!Returns access mode
+@@ -131,42 +131,43 @@ class file_wrapper
     //!used in the constructor
     mode_t get_mode() const;
  
@@ -16,10 +10,16 @@ index dc2fc7c..bbcc94f 100644
     //!to use with mapped_region
     mapping_handle_t get_mapping_handle() const;
  
+    //!Opens or creates a file. Returns true on success. On failure returns false
+    //!and stores the cause in "err", so that expected outcomes like "the file
+    //!already exists" or "the file does not exist" don't need an exception.
+    template <class CharT>
+    bool try_open_or_create(ipcdetail::create_enum_t type, const CharT *filename, mode_t mode, const permissions &perm, error_info &err);
+ 
     private:
     //!Closes a previously opened file mapping. Never throws.
     void priv_close();
-    //!Closes a previously opened file mapping. Never throws.
+    //!Opens or creates a file, throwing on failure.
     template <class CharT>
     bool priv_open_or_create(ipcdetail::create_enum_t type, const CharT *filename, mode_t mode, const permissions &perm);
  
@@ -48,34 +48,14 @@ index dc2fc7c..bbcc94f 100644
  
  inline mapping_handle_t file_wrapper::get_mapping_handle() const
 diff --git a/include/boost/interprocess/detail/managed_open_or_create_impl.hpp b/include/boost/interprocess/detail/managed_open_or_create_impl.hpp
-index d09c941..f8ae957 100644
+index 1ae3d38b..4a7c05e8 100644
 --- a/include/boost/interprocess/detail/managed_open_or_create_impl.hpp
 +++ b/include/boost/interprocess/detail/managed_open_or_create_impl.hpp
-@@ -275,91 +275,119 @@ class managed_open_or_create_impl
- 
-    template<bool dummy>
-    static bool check_offset_t_size(std::size_t size, true_)
-    { return size == std::size_t(offset_t(size)); }
- 
-    //These are templatized to allow explicit instantiations
-    template<bool dummy, class DeviceId>
-    static void create_device(DeviceAbstraction &dev, const DeviceId & id, std::size_t size, const permissions &perm, false_ /*file_like*/)
-    {
-       DeviceAbstraction tmp(create_only, id, read_write, size, perm);
+@@ -342,63 +342,87 @@ class managed_open_or_create_impl
        tmp.swap(dev);
+       return true;
     }
  
-    template<bool dummy, class DeviceId>
-    static void create_device(DeviceAbstraction &dev, const DeviceId & id, std::size_t, const permissions &perm, true_ /*file_like*/)
-    {
-       DeviceAbstraction tmp(create_only, id, read_write, perm);
-       tmp.swap(dev);
-    }
- 
-+#ifdef BOOST_NO_EXCEPTIONS
-+#error
-+#endif
-+
     template <class DeviceId>
     static bool do_create_else_open(DeviceAbstraction &dev, const DeviceId & id, std::size_t size, const permissions &perm)
     {
@@ -85,6 +65,10 @@ index d09c941..f8ae957 100644
        //so we try to create exclusively and fallback to open if already exists, with
        //some retries if opening also fails because the file does not exist
        //(there is a race, the creator just removed the file after creating it).
+       //
+       //Note that create and open are tried with non-throwing functions, as
+       //"the resource already exists" and "the resource does not exist" are
+       //expected outcomes of this logic and not exceptional conditions.
        //
        //We'll put a maximum retry limit just to avoid possible deadlocks, we don't
        //want to support pathological use cases.
@@ -101,44 +85,28 @@ index d09c941..f8ae957 100644
 +      });
 +
        spin_wait swait;
-       unsigned tries = 0; (void)tries;
+       unsigned tries = 0;
        while(1){
 +         if (DoesNotExist) {
-          BOOST_INTERPROCESS_TRY{
-             create_device<FileBased>(dev, id, size, perm, file_like_t());
+          error_info err;
+          if(try_create_device<FileBased>(dev, id, size, perm, err, file_like_t())){
              return true;
           }
-          BOOST_INTERPROCESS_CATCH(interprocess_exception &ex){
-             #ifndef BOOST_NO_EXCEPTIONS
-             if(ex.get_error_code() != already_exists_error){
-                BOOST_INTERPROCESS_RETHROW
-             }
-             else if (++tries == MaxCreateOrOpenTries) {
-                //File existing when trying to create, but non-existing when
-                //trying to open, and tried MaxCreateOrOpenTries times. Something fishy
-                //is happening here and we can't solve it
-                throw interprocess_exception(error_info(corrupted_error));
-             }
-             else{
-                BOOST_INTERPROCESS_TRY{
-                   DeviceAbstraction tmp(open_only, id, read_write);
-                   dev.swap(tmp);
-                   return false;
-                }
-                BOOST_INTERPROCESS_CATCH(interprocess_exception &e){
-                   if(e.get_error_code() != not_found_error){
-                      BOOST_INTERPROCESS_RETHROW
-                   }
-                }
-                BOOST_INTERPROCESS_CATCH(...){
-                   BOOST_INTERPROCESS_RETHROW
-                } BOOST_INTERPROCESS_CATCH_END
-             }
-             #endif   //#ifndef BOOST_NO_EXCEPTIONS
+          else if(err.get_error_code() != already_exists_error){
+             throw interprocess_exception(err);
           }
-          BOOST_INTERPROCESS_CATCH(...){
-             BOOST_INTERPROCESS_RETHROW
-          } BOOST_INTERPROCESS_CATCH_END
+          else if(++tries == MaxCreateOrOpenTries){
+             //Resource existing when trying to create, but non-existing when
+             //trying to open, and tried MaxCreateOrOpenTries times. Something fishy
+             //is happening here and we can't solve it
+             throw interprocess_exception(error_info(corrupted_error));
+          }
+          else if(try_open_device<FileBased>(dev, id, err, file_like_t())){
+             return false;
+          }
+          else if(err.get_error_code() != not_found_error){
+             throw interprocess_exception(err);
+          }
           swait.yield();
 +         } else {
 +         BOOST_INTERPROCESS_TRY{
@@ -152,7 +120,10 @@ index d09c941..f8ae957 100644
 +         swait.yield();
 +         }
        }
-       return false;
+       //The loop above never exits normally, every path returns or throws.
+       //Compilers that do not detect this need a return statement here, the
+       //ones that do (e.g. nvc++) would warn about it being unreachable.
+       BOOST_UNREACHABLE_RETURN(false)
     }
  
     template <class ConstructFunc>
@@ -168,14 +139,11 @@ index d09c941..f8ae957 100644
           mapped_region region(dev, read_write, 0, 0, addr);
           boost::uint32_t *patomic_word = 0;  //avoid gcc warning
           patomic_word = static_cast<boost::uint32_t*>(region.get_address());
-          boost::uint32_t previous = atomic_cas32(patomic_word, InitializingSegment, UninitializedSegment);
- 
-          if(previous == UninitializedSegment){
 diff --git a/include/boost/interprocess/detail/os_file_functions.hpp b/include/boost/interprocess/detail/os_file_functions.hpp
-index 137409d..0c5460c 100644
+index eb6de9a3..5aa0304e 100644
 --- a/include/boost/interprocess/detail/os_file_functions.hpp
 +++ b/include/boost/interprocess/detail/os_file_functions.hpp
-@@ -533,79 +533,79 @@ inline bool open_or_create_shared_directory(const char *path)
+@@ -539,88 +539,88 @@ inline bool open_or_create_shared_directory(const char *path)
  }
  
  inline bool remove_directory(const char *path)
@@ -212,6 +180,9 @@ index 137409d..0c5460c 100644
     int ret = -1;
     //We need a loop to change permissions correctly using fchmod, since
     //with "O_CREAT only" ::open we don't know if we've created or opened the file.
+    //Cap retries: a peer unlinking in a loop must not spin forever.
+    spin_wait swait;
+    unsigned tries = 0;
     while(true){
 -      ret = BOOST_INTERPROCESS_EINTR_RETRY(int, -1, ::open(name, ((int)mode) | O_EXCL | O_CREAT, perm.get_permissions()));
 +      ret = BOOST_INTERPROCESS_EINTR_RETRY(int, -1, ::open(name, ((int)mode) | O_EXCL | O_CREAT | O_CLOEXEC, perm.get_permissions()));
@@ -225,6 +196,12 @@ index 137409d..0c5460c 100644
 +         if((ret = BOOST_INTERPROCESS_EINTR_RETRY(int, -1, ::open(name, (int)mode | O_CLOEXEC))) >= 0 || errno != ENOENT){
              break;
           }
+          if(++tries == BOOST_INTERPROCESS_MANAGED_OPEN_OR_CREATE_INITIALIZE_MAX_TRIES){
+             errno = EBUSY;
+             ret = -1;
+             break;
+          }
+          swait.yield();
        }
        else{
           break;
@@ -260,7 +237,7 @@ index 137409d..0c5460c 100644
     struct stat data;
     bool ret = 0 == BOOST_INTERPROCESS_EINTR_RETRY(int, -1, ::fstat(hnd, &data));
 diff --git a/include/boost/interprocess/managed_mapped_file.hpp b/include/boost/interprocess/managed_mapped_file.hpp
-index 3c4570c..4117d6b 100644
+index 3c4570c8..4117d6b4 100644
 --- a/include/boost/interprocess/managed_mapped_file.hpp
 +++ b/include/boost/interprocess/managed_mapped_file.hpp
 @@ -43,41 +43,41 @@ template
@@ -350,7 +327,7 @@ index 3c4570c..4117d6b 100644
     <wchar_t
     ,rbtree_best_fit<mutex_family>
 diff --git a/include/boost/interprocess/mapped_region.hpp b/include/boost/interprocess/mapped_region.hpp
-index b410de4..58cf7d4 100644
+index efa9a99b..51323035 100644
 --- a/include/boost/interprocess/mapped_region.hpp
 +++ b/include/boost/interprocess/mapped_region.hpp
 @@ -647,43 +647,49 @@ inline mapped_region::mapped_region

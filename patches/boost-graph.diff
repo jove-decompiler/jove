@@ -1,26 +1,26 @@
 diff --git a/CMakeLists.txt b/CMakeLists.txt
-index 7c9c7f9b..c31f0441 100644
+index 0bc46554..a4c609af 100644
 --- a/CMakeLists.txt
 +++ b/CMakeLists.txt
-@@ -41,39 +41,40 @@ target_link_libraries(boost_graph
+@@ -29,39 +29,40 @@ target_link_libraries(boost_graph
+     Boost::integer
+     Boost::iterator
+     Boost::lexical_cast
+     Boost::mp11
+     Boost::mpl
+     Boost::multi_index
+     Boost::int128
      Boost::optional
      Boost::parameter
      Boost::preprocessor
      Boost::property_map
-     Boost::property_tree
      Boost::random
      Boost::range
-     Boost::serialization
-     Boost::smart_ptr
-     Boost::spirit
      Boost::throw_exception
-     Boost::tti
      Boost::tuple
      Boost::type_traits
-     Boost::typeof
      Boost::unordered
      Boost::utility
-     Boost::xpressive
    PRIVATE
      Boost::regex
 +    Boost::interprocess
@@ -44,32 +44,32 @@ index 7c9c7f9b..c31f0441 100644
  
  endif()
 diff --git a/include/boost/graph/adj_list_serialize.hpp b/include/boost/graph/adj_list_serialize.hpp
-index c9abfb32..1f6b5b7f 100644
+index e3b3543d..e73f69f3 100644
 --- a/include/boost/graph/adj_list_serialize.hpp
 +++ b/include/boost/graph/adj_list_serialize.hpp
-@@ -55,82 +55,85 @@ namespace serialization
+@@ -59,81 +59,84 @@ namespace serialization
  
          // assign indices to vertices
-         std::unordered_map< Vertex, Vertex > indices(V);
-         Vertex num = 0;
+         std::unordered_map< Vertex, unsigned int > indices(V);
+         unsigned int num = 0;
          BGL_FORALL_VERTICES_T(v, graph, Graph)
          {
              indices[v] = num++;
-             ar << serialization::make_nvp(
+             ar << boost::make_nvp(
                  "vertex_property", get(vertex_all_t(), graph, v));
          }
  
          // write edges
          BGL_FORALL_EDGES_T(e, graph, Graph)
          {
-             ar << serialization::make_nvp("u", indices[source(e, graph)]);
-             ar << serialization::make_nvp("v", indices[target(e, graph)]);
-             ar << serialization::make_nvp(
+             ar << boost::make_nvp("u", indices[source(e, graph)]);
+             ar << boost::make_nvp("v", indices[target(e, graph)]);
+             ar << boost::make_nvp(
                  "edge_property", get(edge_all_t(), graph, e));
          }
  
 +        if (graph.m_property)
-         ar << serialization::make_nvp(
+         ar << boost::make_nvp(
              "graph_property", get_property(graph, graph_all_t()));
      }
  
@@ -83,41 +83,40 @@ index c9abfb32..1f6b5b7f 100644
          using Graph = adjacency_list< OEL, VL, D, VP, EP, GP, EL >;
          using Vertex = typename graph_traits< Graph >::vertex_descriptor;
          using Edge = typename graph_traits< Graph >::edge_descriptor;
-         using VertexSizeType = typename graph_traits< Graph >::vertices_size_type;
  
-         VertexSizeType V;
-         ar >> BOOST_SERIALIZATION_NVP(V);
+         unsigned int V;
+         ar >> BOOST_NVP(V);
          
-         VertexSizeType E;
-         ar >> BOOST_SERIALIZATION_NVP(E);
+         unsigned int E;
+         ar >> BOOST_NVP(E);
  
          std::vector< Vertex > verts(V);
-         size_t i = 0;
+         unsigned int i = 0;
          while (V-- > 0)
          {
 -            const auto v = add_vertex(graph);
 +            const auto v = add_vertex(graph, graph.m_vertices.get_allocator().get_segment_manager() /* FIXME */);
              verts[i++] = v;
-             ar >> serialization::make_nvp(
+             ar >> boost::make_nvp(
                  "vertex_property", get(vertex_all_t(), graph, v));
          }
          
          while (E-- > 0)
          {
-             Vertex u;
-             Vertex v;
-             ar >> BOOST_SERIALIZATION_NVP(u);
-             ar >> BOOST_SERIALIZATION_NVP(v);
+             unsigned int u;
+             unsigned int v;
+             ar >> BOOST_NVP(u);
+             ar >> BOOST_NVP(v);
  
              Edge e;
              bool inserted;
              boost::tie(e, inserted) = add_edge(verts[u], verts[v], graph);
-             ar >> serialization::make_nvp(
+             ar >> boost::make_nvp(
                  "edge_property", get(edge_all_t(), graph, e));
          }
 +
 +        if (graph.m_property)
-         ar >> serialization::make_nvp(
+         ar >> boost::make_nvp(
              "graph_property", get_property(graph, graph_all_t()));
      }
  
@@ -127,7 +126,7 @@ index c9abfb32..1f6b5b7f 100644
          boost::adjacency_list< OEL, VL, D, VP, EP, GP, EL >& graph,
          const unsigned int file_version)
      {
-         boost::serialization::split_free(ar, graph, file_version);
+         boost::core::split_free(ar, graph, file_version);
      }
  
  } // serialization
@@ -135,26 +134,26 @@ index c9abfb32..1f6b5b7f 100644
  
  #endif // BOOST_GRAPH_ADJ_LIST_SERIALIZE_HPP
 diff --git a/include/boost/graph/adjacency_list.hpp b/include/boost/graph/adjacency_list.hpp
-index 113143a7..4fdb581f 100644
+index 7d78288d..36e761bf 100644
 --- a/include/boost/graph/adjacency_list.hpp
 +++ b/include/boost/graph/adjacency_list.hpp
-@@ -18,153 +18,309 @@
+@@ -15,153 +15,309 @@
+ 
+ #include <vector>
+ #include <list>
  #include <set>
  
  #include <boost/unordered_set.hpp>
  
- #include <boost/scoped_ptr.hpp>
+ #include <memory>
  
  #include <boost/graph/graph_traits.hpp>
  #include <boost/graph/graph_mutability_traits.hpp>
  #include <boost/graph/graph_selectors.hpp>
  #include <boost/property_map/property_map.hpp>
- #include <boost/mpl/if.hpp>
- #include <boost/mpl/and.hpp>
- #include <boost/mpl/not.hpp>
- #include <boost/mpl/bool.hpp>
  #include <boost/graph/detail/edge.hpp>
  #include <boost/type_traits/is_same.hpp>
+ #include <type_traits>
  #include <boost/detail/workaround.hpp>
  #include <boost/graph/properties.hpp>
  #include <boost/graph/named_graph.hpp>
@@ -448,7 +447,7 @@ index 113143a7..4fdb581f 100644
  {
      typedef disallow_parallel_edge_tag type;
  };
-@@ -180,87 +336,117 @@ template <> struct parallel_edge_traits< hash_multimapS >
+@@ -177,87 +333,115 @@ template <> struct parallel_edge_traits< hash_multimapS >
  };
  
  namespace detail
@@ -459,7 +458,7 @@ index 113143a7..4fdb581f 100644
          {
              value = false
          };
-         typedef mpl::false_ type;
+         typedef std::false_type type;
      };
      template <> struct is_random_access< vecS >
      {
@@ -467,7 +466,7 @@ index 113143a7..4fdb581f 100644
          {
              value = true
          };
-         typedef mpl::true_ type;
+         typedef std::true_type type;
      };
 +    template <> struct is_random_access< vecS_ip >
 +    {
@@ -496,7 +495,7 @@ index 113143a7..4fdb581f 100644
  
  } // namespace detail
  
- template < typename Selector > struct is_distributed_selector : mpl::false_
+ template < typename Selector > struct is_distributed_selector : std::false_type
  {
  };
  
@@ -517,10 +516,10 @@ index 113143a7..4fdb581f 100644
 +    typedef typename DirectedS::is_bidir_simple_t is_bidir_simple;
      typedef typename DirectedS::is_directed_t is_directed;
  
--    typedef typename mpl::if_< is_bidir, bidirectional_tag,
-+    typedef typename mpl::if_< is_bidir_simple, bidirectional_simple_tag,
-+            typename mpl::if_< is_bidir, bidirectional_tag,
-         typename mpl::if_< is_directed, directed_tag,
+-    typedef typename std::conditional< is_bidir::value, bidirectional_tag,
++    typedef typename std::conditional< is_bidir_simple::value, bidirectional_simple_tag,
++            typename std::conditional< is_bidir::value, bidirectional_tag,
+         typename std::conditional< is_directed::value, directed_tag,
 -            undirected_tag >::type >::type directed_category;
 +            undirected_tag >::type >::type >::type directed_category;
  
@@ -529,7 +528,7 @@ index 113143a7..4fdb581f 100644
  
      typedef std::size_t vertices_size_type;
      typedef void* vertex_ptr;
-     typedef typename mpl::if_< is_rand_access, vertices_size_type,
+     typedef typename std::conditional< is_rand_access::value, vertices_size_type,
          vertex_ptr >::type vertex_descriptor;
      typedef detail::edge_desc_impl< directed_category, vertex_descriptor >
          edge_descriptor;
@@ -543,16 +542,14 @@ index 113143a7..4fdb581f 100644
      typedef typename DirectedS::is_bidir_t BidirectionalT;
 +    typedef typename DirectedS::is_bidir_simple_t BidirectionalSimpleT;
      typedef typename DirectedS::is_directed_t DirectedT;
--    typedef typename mpl::and_< DirectedT,
--        typename mpl::not_< BidirectionalT >::type >::type on_edge_storage;
 +
-+    typedef typename mpl::or_<
-+        typename mpl::and_< DirectedT,
-+            typename mpl::not_< BidirectionalT >::type >::type,
-+        BidirectionalSimpleT >::type on_edge_storage;
+     typedef std::integral_constant< bool,
+-        DirectedT::value && !BidirectionalT::value >
++        (DirectedT::value && !BidirectionalT::value) || BidirectionalSimpleT::value >
+         on_edge_storage;
  
  public:
-     typedef typename mpl::if_< on_edge_storage, std::size_t,
+     typedef typename std::conditional< on_edge_storage::value, std::size_t,
          typename EdgeContainer::size_type >::type edges_size_type;
  };
  
@@ -569,8 +566,7 @@ index 113143a7..4fdb581f 100644
  
  template < class OutEdgeListS = vecS, // a Sequence or an AssociativeContainer
      class VertexListS = vecS, // a Sequence or a RandomAccessContainer
-     class DirectedS = directedS, class VertexProperty = no_property,
-@@ -282,75 +468,87 @@ class adjacency_list
+@@ -280,75 +464,87 @@ class adjacency_list
            EdgeProperty, GraphProperty, EdgeListS >,
        VertexListS, OutEdgeListS, DirectedS, VertexProperty, EdgeProperty,
        GraphProperty, EdgeListS >::type
@@ -664,10 +660,10 @@ index 113143a7..4fdb581f 100644
      }
  
 diff --git a/include/boost/graph/detail/adjacency_list.hpp b/include/boost/graph/detail/adjacency_list.hpp
-index 9a0c29bd..bc34911c 100644
+index 2f934da2..a0d011a1 100644
 --- a/include/boost/graph/detail/adjacency_list.hpp
 +++ b/include/boost/graph/detail/adjacency_list.hpp
-@@ -76,40 +76,44 @@ namespace boost
+@@ -69,40 +69,44 @@ namespace boost
  namespace detail
  {
  
@@ -703,19 +699,16 @@ index 9a0c29bd..bc34911c 100644
          Vertex m_target;
      };
  
-     // O(E/V)
-     template < class EdgeList, class vertex_descriptor >
-     void erase_from_incidence_list(
-         EdgeList& el, vertex_descriptor v, allow_parallel_edge_tag)
+     // True when a target only StoredEdge is a valid lookup key for EdgeList.
+     template < class EdgeList, class = void >
+     struct is_ordered_by_target : std::true_type
      {
-         boost::graph_detail::erase_if(
-             el, detail::target_is< vertex_descriptor >(v));
-     }
-     // O(log(E/V))
-@@ -320,43 +324,63 @@ namespace detail
-         self& operator=(self&& x)
-         {
-             // NOTE: avoid 'Base::operator=(x);' broken on SGI MIPSpro (bug
+     };
+ 
+     // Ordered containers qualify only with a comparator that reads the target alone.
+     template < class EdgeList >
+     struct is_ordered_by_target< EdgeList, ::boost::void_t< typename EdgeList::key_compare > >
+@@ -318,42 +322,63 @@ namespace detail
              // 55771 of Mozilla).
              static_cast< Base& >(*this) = static_cast< Base&& >(x);
              m_property = std::move(x.m_property);
@@ -733,10 +726,13 @@ index 9a0c29bd..bc34911c 100644
          inline const Property& get_property() const { return *m_property; }
  
      protected:
+         // Holding the property by-value causes edge-descriptor
+         // invalidation for add_edge() with EdgeList=vecS. Instead we
+         // hold a pointer to the property.
 -        std::unique_ptr< Property > m_property;
 +        std::unique_ptr< Property > m_property; /* FIXME disallow_pointers */
-     };
- #endif
++    };
++
 +    template < class Vertex >
 +    class stored_edge_no_property : public stored_edge< Vertex >
 +    {
@@ -755,7 +751,7 @@ index 9a0c29bd..bc34911c 100644
 +        inline const no_property& get_property() const { return s_prop; }
 +
 +        static no_property s_prop;
-+    };
+     };
 +    template < class Vertex > no_property stored_edge_no_property < Vertex >::s_prop;
  
      template < class Vertex, class Iter, class Property >
@@ -777,7 +773,7 @@ index 9a0c29bd..bc34911c 100644
          inline Iter get_iter() const { return m_iter; }
  
      protected:
-@@ -1195,40 +1219,162 @@ in_edges(typename Config::vertex_descriptor u,
+@@ -1191,40 +1216,162 @@ in_edges(typename Config::vertex_descriptor u,
      graph_type& g = const_cast< graph_type& >(cg);
      typedef typename Config::in_edge_iterator in_edge_iterator;
      return std::make_pair(in_edge_iterator(in_edge_list(g, u).begin(), u),
@@ -930,17 +926,17 @@ index 9a0c29bd..bc34911c 100644
      typedef typename Config::graph_type graph_type;
      typedef typename Config::out_edge_iterator out_edge_iterator;
  
-     std::pair< out_edge_iterator, out_edge_iterator > get_parallel_edge_sublist(
-         typename Config::edge_descriptor e, const graph_type& g, void*)
+     // Templates so that instantiating the whole class never compiles edge_range for out edge lists that lack it.
+     template < class OutEdgeListS >
+     std::pair< out_edge_iterator, out_edge_iterator > get_parallel_edge_sublist(typename Config::edge_descriptor e, const graph_type& g, OutEdgeListS*)
      {
-         return out_edges(source(e, g), g);
+         using has_edge_range = std::integral_constant< bool, std::is_convertible< OutEdgeListS*, setS* >::value || std::is_convertible< OutEdgeListS*, multisetS* >::value || std::is_convertible< OutEdgeListS*, hash_setS* >::value >;
+         return parallel_edge_sublist(e, g, has_edge_range());
      }
  
-     std::pair< out_edge_iterator, out_edge_iterator > get_parallel_edge_sublist(
-         typename Config::edge_descriptor e, const graph_type& g, setS*)
-     {
-         return edge_range(source(e, g), target(e, g), g);
-@@ -1790,41 +1936,42 @@ class adj_list_impl : public adj_list_helper< Config, Base >
+     template < class Graph >
+     std::pair< out_edge_iterator, out_edge_iterator > parallel_edge_sublist(typename Config::edge_descriptor e, const Graph& g, std::true_type)
+@@ -1780,41 +1927,42 @@ class adj_list_impl : public adj_list_helper< Config, Base >
      typedef typename Config::OutEdgeList OutEdgeList;
      typedef typename Config::InEdgeList InEdgeList;
      typedef typename Config::StoredVertexList StoredVertexList;
@@ -984,7 +980,7 @@ index 9a0c29bd..bc34911c 100644
      {
          for (vertices_size_type i = 0; i < num_vertices; ++i)
              add_vertex(static_cast< Derived& >(*this));
-@@ -1895,73 +2042,81 @@ public:
+@@ -1885,73 +2033,81 @@ public:
          {
              stored_vertex* v = (stored_vertex*)add_vertex(*this);
              v->m_property = ((stored_vertex*)*vi)->m_property;
@@ -1072,7 +1068,7 @@ index 9a0c29bd..bc34911c 100644
      g.m_vertices.erase(su->m_position);
      delete su;
  }
-@@ -2103,41 +2258,45 @@ public:
+@@ -2093,41 +2249,45 @@ public:
      typedef typename Config::edge_descriptor edge_descriptor;
      typedef typename Config::out_edge_iterator out_edge_iterator;
      typedef typename Config::edge_iterator edge_iterator;
@@ -1119,7 +1115,7 @@ index 9a0c29bd..bc34911c 100644
      template < class EdgeIterator >
      inline vec_adj_list_impl(
          vertices_size_type num_vertices, EdgeIterator first, EdgeIterator last)
-@@ -2187,100 +2346,111 @@ public:
+@@ -2177,100 +2337,111 @@ public:
              vertex_descriptor v = add_vertex(*this);
              m_vertices[v].m_property = x.m_vertices[i].m_property;
          }
@@ -1237,7 +1233,7 @@ index 9a0c29bd..bc34911c 100644
      typedef typename Config::directed_category Cat;
      Graph& g = static_cast< Graph& >(g_);
      g.removing_vertex(
-@@ -2295,40 +2465,41 @@ inline typename Config::vertex_descriptor vertex(
+@@ -2285,40 +2456,41 @@ inline typename Config::vertex_descriptor vertex(
  {
      return n;
  }
@@ -1279,8 +1275,7 @@ index 9a0c29bd..bc34911c 100644
              typedef
                  typename Traits::edge_parallel_category edge_parallel_category;
              typedef typename Traits::vertex_descriptor vertex_descriptor;
-@@ -2337,54 +2508,62 @@ namespace detail
-             typedef void* vertex_ptr;
+@@ -2328,54 +2500,59 @@ namespace detail
  
              // need to reorganize this to avoid instantiating stuff
              // that doesn't get used -JGS
@@ -1289,8 +1284,8 @@ index 9a0c29bd..bc34911c 100644
              typedef typename container_gen< VertexListS, vertex_ptr >::type
                  SeqVertexList;
              typedef boost::integer_range< vertex_descriptor > RandVertexList;
-             typedef typename mpl::if_< is_rand_access, RandVertexList,
-                 SeqVertexList >::type VertexList;
+             typedef typename std::conditional< is_rand_access::value,
+                 RandVertexList, SeqVertexList >::type VertexList;
  
              typedef typename VertexList::iterator vertex_iterator;
  
@@ -1300,18 +1295,14 @@ index 9a0c29bd..bc34911c 100644
                  list_edge< vertex_descriptor, EdgeProperty > >::type
                  EdgeContainer;
  
--            typedef typename mpl::and_< DirectedT,
--                typename mpl::not_< BidirectionalT >::type >::type
--                on_edge_storage;
-+            typedef typename mpl::or_<
-+                BidirectionalSimpleT,
-+                typename mpl::and_<
-+                  DirectedT,
-+                  typename mpl::not_< BidirectionalT >::type
-+                >::type >::type on_edge_storage;
+             typedef std::integral_constant< bool,
+-                DirectedT::value && !BidirectionalT::value >
++                (DirectedT::value && !BidirectionalT::value) || BidirectionalSimpleT::value >
+                 on_edge_storage;
  
-             typedef typename mpl::if_< on_edge_storage, std::size_t,
-                 typename EdgeContainer::size_type >::type edges_size_type;
+             typedef typename std::conditional< on_edge_storage::value,
+                 std::size_t, typename EdgeContainer::size_type >::type
+                 edges_size_type;
  
              typedef typename EdgeContainer::iterator EdgeIter;
  
@@ -1320,13 +1311,13 @@ index 9a0c29bd..bc34911c 100644
  
 +            typedef is_no_property<EdgeProperty>::type no_edge_property;
 +
-             typedef typename mpl::if_< on_edge_storage,
+             typedef typename std::conditional< on_edge_storage::value,
 -                stored_edge_property< vertex_descriptor, EdgeProperty >,
-+                typename mpl::if_< no_edge_property,
++                typename std::conditional< no_edge_property::value,
 +                    stored_edge_no_property< vertex_descriptor >,
 +                    stored_edge_property< vertex_descriptor,
 +                        EdgeProperty > >::type,
-                 typename mpl::if_< is_edge_ra,
+                 typename std::conditional< is_edge_ra::value,
                      stored_ra_edge_iter< vertex_descriptor, EdgeContainer,
                          EdgeProperty >,
                      stored_edge_iter< vertex_descriptor, EdgeIter,
@@ -1346,7 +1337,7 @@ index 9a0c29bd..bc34911c 100644
              typedef typename OutEdgeIterTraits::difference_type OutEdgeIterDiff;
  
              typedef out_edge_iter< OutEdgeIter, vertex_descriptor,
-@@ -2413,95 +2592,112 @@ namespace detail
+@@ -2404,98 +2581,113 @@ namespace detail
              typedef typename EdgeIterTraits::iterator_category EdgeIterCat;
              typedef typename EdgeIterTraits::difference_type EdgeIterDiff;
  
@@ -1358,8 +1349,8 @@ index 9a0c29bd..bc34911c 100644
                  graph_type >
                  DirectedEdgeIter;
  
-             typedef typename mpl::if_< on_edge_storage, DirectedEdgeIter,
-                 UndirectedEdgeIter >::type edge_iterator;
+             typedef typename std::conditional< on_edge_storage::value,
+                 DirectedEdgeIter, UndirectedEdgeIter >::type edge_iterator;
  
              // stored_vertex and StoredVertexList
              typedef typename container_gen< VertexListS, vertex_ptr >::type
@@ -1419,15 +1410,16 @@ index 9a0c29bd..bc34911c 100644
                  InEdgeList m_in_edges;
                  VertexProperty m_property;
              };
-             typedef typename mpl::if_< is_rand_access,
--                typename mpl::if_< BidirectionalT, bidir_rand_stored_vertex,
--                    rand_stored_vertex >::type,
--                typename mpl::if_< BidirectionalT, bidir_seq_stored_vertex,
--                    seq_stored_vertex >::type >::type StoredVertex;
-+              typename mpl::if_<typename mpl::or_<BidirectionalSimpleT, BidirectionalT>,
+             typedef typename std::conditional< is_rand_access::value,
+-                typename std::conditional< BidirectionalT::value,
+-                    bidir_rand_stored_vertex, rand_stored_vertex >::type,
+-                typename std::conditional< BidirectionalT::value,
+-                    bidir_seq_stored_vertex, seq_stored_vertex >::type >::type
+-                StoredVertex;
++              typename std::conditional<BidirectionalSimpleT::value || BidirectionalT::value,
 +                bidir_rand_stored_vertex,
 +                rand_stored_vertex >::type,
-+              typename mpl::if_<BidirectionalT,
++              typename std::conditional<BidirectionalT::value,
 +                bidir_seq_stored_vertex,
 +                seq_stored_vertex >::type
 +            >::type StoredVertex;
@@ -1443,23 +1435,25 @@ index 9a0c29bd..bc34911c 100644
  
              typedef typename container_gen< VertexListS, stored_vertex >::type
                  RandStoredVertexList;
-             typedef typename mpl::if_< is_rand_access, RandStoredVertexList,
-                 SeqStoredVertexList >::type StoredVertexList;
+             typedef typename std::conditional< is_rand_access::value,
+                 RandStoredVertexList, SeqStoredVertexList >::type
+                 StoredVertexList;
          }; // end of config
  
--        typedef typename mpl::if_< BidirectionalT,
+-        typedef typename std::conditional< BidirectionalT::value,
 -            bidirectional_graph_helper_with_property< config >,
--            typename mpl::if_< DirectedT, directed_graph_helper< config >,
+-            typename std::conditional< DirectedT::value,
+-                directed_graph_helper< config >,
 -                undirected_graph_helper< config > >::type >::type
-+        typedef typename mpl::if_< BidirectionalSimpleT,
++        typedef typename std::conditional< BidirectionalSimpleT::value,
 +            bidirectional_simple_graph_helper< config >,
-+            typename mpl::if_< BidirectionalT,
++            typename std::conditional< BidirectionalT::value,
 +                bidirectional_graph_helper_with_property< config >,
-+                typename mpl::if_< DirectedT, directed_graph_helper< config >,
++                typename std::conditional< DirectedT::value, directed_graph_helper< config >,
 +                    undirected_graph_helper< config > >::type >::type >::type
              DirectedHelper;
  
-         typedef typename mpl::if_< is_rand_access,
+         typedef typename std::conditional< is_rand_access::value,
              vec_adj_list_impl< Graph, config, DirectedHelper >,
              adj_list_impl< Graph, config, DirectedHelper > >::type type;
      };
@@ -1702,13 +1696,13 @@ index 487d3be2..3156db80 100644
              return -1;
      }
 diff --git a/include/boost/graph/graph_selectors.hpp b/include/boost/graph/graph_selectors.hpp
-index e37210d0..878d71a1 100644
+index b7ba9127..1532766d 100644
 --- a/include/boost/graph/graph_selectors.hpp
 +++ b/include/boost/graph/graph_selectors.hpp
 @@ -11,45 +11,59 @@
  #define BOOST_GRAPH_SELECTORS_HPP
  
- #include <boost/mpl/bool.hpp>
+ #include <type_traits>
  
  namespace boost
  {
@@ -1724,9 +1718,9 @@ index e37210d0..878d71a1 100644
          is_directed = true,
          is_bidir = false
      };
-     typedef mpl::true_ is_directed_t;
-     typedef mpl::false_ is_bidir_t;
-+    typedef mpl::false_ is_bidir_simple_t;
+     using is_directed_t = std::true_type;
+     using is_bidir_t = std::false_type;
++    using is_bidir_simple_t = std::false_type;
  };
  struct undirectedS
  {
@@ -1735,9 +1729,9 @@ index e37210d0..878d71a1 100644
          is_directed = false,
          is_bidir = false
      };
-     typedef mpl::false_ is_directed_t;
-     typedef mpl::false_ is_bidir_t;
-+    typedef mpl::false_ is_bidir_simple_t;
+     using is_directed_t = std::false_type;
+     using is_bidir_t = std::false_type;
++    using is_bidir_simple_t = std::false_type;
  };
  struct bidirectionalS
  {
@@ -1746,9 +1740,9 @@ index e37210d0..878d71a1 100644
          is_directed = true,
          is_bidir = true
      };
-     typedef mpl::true_ is_directed_t;
-     typedef mpl::true_ is_bidir_t;
-+    typedef mpl::false_ is_bidir_simple_t;
+     using is_directed_t = std::true_type;
+     using is_bidir_t = std::true_type;
++    using is_bidir_simple_t = std::false_type;
 +};
 +struct bidirectional_simpleS
 +{
@@ -1757,19 +1751,19 @@ index e37210d0..878d71a1 100644
 +        is_directed = true,
 +        is_bidir = true
 +    };
-+    typedef mpl::false_ is_directed_t;
-+    typedef mpl::false_ is_bidir_t;
-+    typedef mpl::true_ is_bidir_simple_t;
++    using is_directed_t = std::false_type;
++    using is_bidir_t = std::false_type;
++    using is_bidir_simple_t = std::true_type;
  };
  
  } // namespace boost
  
  #endif // BOOST_GRAPH_SELECTORS_HPP
 diff --git a/include/boost/graph/graph_traits.hpp b/include/boost/graph/graph_traits.hpp
-index ea865217..76a01c9e 100644
+index 13c6adc6..a15a1a9b 100644
 --- a/include/boost/graph/graph_traits.hpp
 +++ b/include/boost/graph/graph_traits.hpp
-@@ -79,40 +79,43 @@ template < typename G > struct graph_traits
+@@ -76,40 +76,43 @@ template < typename G > struct graph_traits
      static inline vertex_descriptor null_vertex();
  };
  
@@ -1813,13 +1807,13 @@ index ea865217..76a01c9e 100644
      return !is_directed(g);
  }
  
-@@ -169,40 +172,43 @@ template < typename Graph > bool allows_parallel_edges(const Graph&)
-  * or disallowance of loops, this is a moot point.
+@@ -168,40 +171,43 @@ template < typename Graph > bool allows_parallel_edges(const Graph&)
   */
  template < typename Graph >
  struct is_multigraph
- : mpl::bool_< is_same< typename graph_traits< Graph >::edge_parallel_category,
-       allow_parallel_edge_tag >::value >
+ : std::integral_constant< bool,
+       is_same< typename graph_traits< Graph >::edge_parallel_category,
+           allow_parallel_edge_tag >::value >
  {
  };
  //@}
@@ -1857,14 +1851,14 @@ index ea865217..76a01c9e 100644
  struct distributed_edge_list_graph_tag
  {
  };
-@@ -215,40 +221,48 @@ struct distributed_edge_list_graph_tag
+@@ -214,40 +220,48 @@ struct distributed_edge_list_graph_tag
   * These traits classify graph types by their supported methods of
   * vertex and edge traversal.
   */
  //@{
  template < typename Graph >
  struct is_incidence_graph
- : mpl::bool_<
+ : std::integral_constant< bool,
        is_convertible< typename graph_traits< Graph >::traversal_category,
            incidence_graph_tag >::value >
  {
@@ -1872,7 +1866,7 @@ index ea865217..76a01c9e 100644
  
  template < typename Graph >
  struct is_bidirectional_graph
- : mpl::bool_<
+ : std::integral_constant< bool,
        is_convertible< typename graph_traits< Graph >::traversal_category,
            bidirectional_graph_tag >::value >
  {
@@ -1888,7 +1882,7 @@ index ea865217..76a01c9e 100644
 +
  template < typename Graph >
  struct is_vertex_list_graph
- : mpl::bool_<
+ : std::integral_constant< bool,
        is_convertible< typename graph_traits< Graph >::traversal_category,
            vertex_list_graph_tag >::value >
  {
@@ -1896,7 +1890,7 @@ index ea865217..76a01c9e 100644
  
  template < typename Graph >
  struct is_edge_list_graph
- : mpl::bool_<
+ : std::integral_constant< bool,
        is_convertible< typename graph_traits< Graph >::traversal_category,
            edge_list_graph_tag >::value >
  {
@@ -1904,13 +1898,13 @@ index ea865217..76a01c9e 100644
  
  template < typename Graph >
  struct is_adjacency_matrix
- : mpl::bool_<
+ : std::integral_constant< bool,
        is_convertible< typename graph_traits< Graph >::traversal_category,
 diff --git a/include/boost/graph/reverse_graph.hpp b/include/boost/graph/reverse_graph.hpp
-index 86bcdc40..bbf6d14d 100644
+index 9890ea62..3c0a6de7 100644
 --- a/include/boost/graph/reverse_graph.hpp
 +++ b/include/boost/graph/reverse_graph.hpp
-@@ -74,43 +74,43 @@ namespace detail
+@@ -75,43 +75,43 @@ namespace detail
  
      template < typename EdgeDesc > struct reverse_graph_edge_descriptor_maker
      {
@@ -1957,10 +1951,10 @@ index 86bcdc40..bbf6d14d 100644
          }
      };
 diff --git a/include/boost/pending/container_traits.hpp b/include/boost/pending/container_traits.hpp
-index 8bf113a3..7c7e48bb 100644
+index 9fcfa945..f5cf319e 100644
 --- a/include/boost/pending/container_traits.hpp
 +++ b/include/boost/pending/container_traits.hpp
-@@ -5,40 +5,44 @@
+@@ -5,40 +5,46 @@
  //  accompanying file LICENSE_1_0.txt or copy at
  //  http://www.boost.org/LICENSE_1_0.txt)
  
@@ -1981,31 +1975,33 @@ index 8bf113a3..7c7e48bb 100644
  #include <set>
  #include <boost/unordered_set.hpp>
  #include <boost/unordered_map.hpp>
++
 +#include <boost/container/list.hpp>
 +#include <boost/container/vector.hpp>
 +#include <boost/container/deque.hpp>
 +#include <boost/interprocess/containers/deque.hpp>
- 
- #ifndef BOOST_NO_CXX11_HDR_UNORDERED_SET
++
  #include <unordered_set>
- #endif
- 
- #ifndef BOOST_NO_CXX11_HDR_UNORDERED_MAP
  #include <unordered_map>
- #endif
- 
- #ifdef BOOST_NO_CXX11_RVALUE_REFERENCES
- #define BOOST_PENDING_FWD_TYPE(type) const type&
- #define BOOST_PENDING_FWD_VALUE(type, var) (var)
- #else
- #define BOOST_PENDING_FWD_TYPE(type) type&&
- #define BOOST_PENDING_FWD_VALUE(type, var) (std::forward< type >((var)))
- #endif
  
  // The content of this file is in 'graph_detail' because otherwise
  // there will be name clashes with
  // sandbox/boost/sequence_algo/container_traits.hpp
-@@ -139,120 +143,228 @@ namespace graph_detail
+ // The 'detail' subnamespace will still cause problems.
+ namespace boost
+ {
+ namespace graph_detail
+ {
+ 
+     //======================================================================
+     // Container Category Tags
+     //
+     //   They use virtual inheritance because there are lots of
+     //   inheritance diamonds.
+ 
+     struct container_tag
+     {
+@@ -125,120 +131,228 @@ namespace graph_detail
  
      template < class T, class Alloc >
      vector_tag container_category(const std::vector< T, Alloc >&)
