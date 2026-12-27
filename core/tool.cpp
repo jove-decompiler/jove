@@ -217,8 +217,9 @@ int main(int argc, char **argv) {
   // if we get here, an exception occurred. something *might* be in an undefined
   // state. At this point, behave as though `execve("/usr/bin/false")` occurred.
   //
-  llvm::errs() << msg << '\n';
-  llvm::errs().flush();
+  jove::robust::write(STDERR_FILENO, msg.c_str(), msg.size());
+  char nl = '\n';
+  jove::robust::write(STDERR_FILENO, &nl, 1);
 
   char *const crashp = getenv("JOVE_SLEEP_ON_CRASH");
   if (crashp && crashp[0] == '1')
