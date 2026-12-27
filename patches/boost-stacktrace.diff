@@ -1,8 +1,8 @@
 diff --git a/src/from_exception.cpp b/src/from_exception.cpp
-index bc0c2a6..eff20e5 100644
+index bc0c2a6..32e2ac0 100644
 --- a/src/from_exception.cpp
 +++ b/src/from_exception.cpp
-@@ -217,79 +217,94 @@ static bool is_libcpp_runtime() noexcept {
+@@ -217,128 +217,157 @@ static bool is_libcpp_runtime() noexcept {
  #else
  
  static bool is_libcpp_runtime() noexcept { return false; }
@@ -23,10 +23,10 @@ index bc0c2a6..eff20e5 100644
    return exception_begin_gcc_ptr(ptr)->reserve;
  }
  
-+#ifdef BOOST_STATIC_EXECUTABLE                                                  
-+extern "C"                                                                      
-+void* __real___cxa_allocate_exception(size_t thrown_size);                      
-+#endif                                                                          
++#ifdef BOOST_STATIC_EXECUTABLE
++extern "C"
++void* __real___cxa_allocate_exception(size_t thrown_size);
++#endif
 +
  extern "C" BOOST_SYMBOL_EXPORT
 +#ifdef BOOST_STATIC_EXECUTABLE
@@ -34,6 +34,7 @@ index bc0c2a6..eff20e5 100644
 +#else
  void* __cxa_allocate_exception(size_t thrown_size) throw() {
 +#endif
++//__builtin_debugtrap();
    static const auto orig_allocate_exception = []() {
 +#ifdef BOOST_STATIC_EXECUTABLE
 +    return __real___cxa_allocate_exception;
@@ -85,11 +86,20 @@ index bc0c2a6..eff20e5 100644
  
  #if !BOOST_STACKTRACE_ALWAYS_STORE_IN_PADDING
  
++#ifdef BOOST_STATIC_EXECUTABLE
++extern "C"
++void __real___cxa_decrement_exception_refcount(void *thrown_object) throw();
++#endif
++
  // __cxa_free_exception is not called in libc++ as the
  // __cxa_decrement_exception_refcount has an inlined call to
  // __cxa_free_exception. Overriding libc++ specific function
  extern "C" BOOST_SYMBOL_EXPORT
++#ifdef BOOST_STATIC_EXECUTABLE
++void __wrap___cxa_decrement_exception_refcount(void *thrown_object) throw() {
++#else
  void __cxa_decrement_exception_refcount(void *thrown_object) throw() {
++#endif
    BOOST_ASSERT(is_libcpp_runtime());
  
  #if !defined(BOOST_STACKTRACE_LIBCXX_RUNTIME_MAY_CAUSE_MEMORY_LEAK) && defined(BOOST_HAS_THREADS)
@@ -97,3 +107,56 @@ index bc0c2a6..eff20e5 100644
    if (!leaks_are_fine || leaks_are_fine[0] != '1') {
          const char* const warning =
              "\n\n"
+             "=======================================================================================\n"
+             "\n"
+             "On this platform, memory leaks may occur if capturing stacktrace from exceptions is\n"
+             "enabled and exceptions are thrown concurrently by libc++ runtime (libc++abi).\n"
+             "\n"
+             "A proper workaround is to use libstdc++ runtime (libgcc_s) instead.\n"
+             "\n"
+             "Alternatively, if you are willing to accept potential MEMORY LEAKS, set the environment\n"
+             "variable `BOOST_STACKTRACE_LIBCXX_RUNTIME_MAY_CAUSE_MEMORY_LEAK=1` to proceed. You can\n"
+             "also define the `BOOST_STACKTRACE_LIBCXX_RUNTIME_MAY_CAUSE_MEMORY_LEAK` macro when\n"
+             "building the `boost_stacktrace_from_exception` library to disable this warning and to\n"
+             "get the MEMORY LEAKS silently on libc++ runtime.\n"
+             "\n"
+             "=======================================================================================\n"
+         ;
+         write(STDERR_FILENO, warning, std::strlen(warning));
+         std::abort();
+   }
+ #endif
+ 
+   if (!thrown_object) {
+     return;
+   }
+ 
++#ifdef BOOST_STATIC_EXECUTABLE
++  decltype(&__real___cxa_decrement_exception_refcount) orig_decrement_refcount = &__real___cxa_decrement_exception_refcount;
++#else
+   static const auto orig_decrement_refcount = []() {
+     void* const ptr = ::dlsym(RTLD_NEXT, "__cxa_decrement_exception_refcount");
+     BOOST_ASSERT_MSG(ptr, "Failed to find '__cxa_decrement_exception_refcount'");
+     return reinterpret_cast<void(*)(void*)>(ptr);
+   }();
++#endif
+ 
+   const auto* exception_header = exception_begin_llvm_ptr(thrown_object);
+ 
+   // The following line has a race and could give false positives and false
+   // negatives. In first case we remove the trace earlier, in the second case
+   // we get a memory leak.
+   if (exception_header->referenceCount == 1) {
+     const std::lock_guard<std::mutex> guard{g_mapping_mutex};
+     g_exception_to_dump_mapping.erase(thrown_object);
+   }
+ 
+   orig_decrement_refcount(thrown_object);
+ }
+ 
+ #endif
+ 
+ }  // namespace __cxxabiv1
+ 
+ namespace boost { namespace stacktrace { namespace impl {
+ 
