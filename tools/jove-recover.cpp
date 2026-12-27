@@ -127,7 +127,7 @@ int RecoverTool::Run(void) {
 
   if (!opts.Silent) {
     if (!opts.HumanOutput.empty()) {
-      HumanOutToFile(opts.HumanOutput);
+      OutputForHumansToFile(opts.HumanOutput.c_str());
     }
   }
 
@@ -242,14 +242,14 @@ int RecoverTool::Run(void) {
     msg = Recovery.Returns(Call.BIdx,
                            Call.BBIdx);
   } else {
-    HumanOut() << "no command provided\n";
+    houts() << "no command provided\n";
     return 1;
   }
 
   if (msg.empty())
     return 0;
 
-  HumanOut() << msg << '\n';
+  houts() << msg << '\n';
 
   jv.InvalidateAllFunctionAnalyses(); /* FIXME */
 

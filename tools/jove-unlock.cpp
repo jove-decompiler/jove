@@ -22,11 +22,11 @@ int UnlockTool::Run(void) {
          "Are you sure you wish to proceed?\n";
 
   if (::isatty(STDIN_FILENO)) {
-    HumanOut() << "Press Enter to confirm...\n";
-    HumanOut().flush();
+    houts() << "Press Enter to confirm...\n";
+    houts().flush();
     std::cin.ignore(std::numeric_limits<std::streamsize>::max(), '\n');
   } else {
-    HumanOut() << "Standard input is not a TTY, skipping confirmation.\n";
+    houts() << "Standard input is not a TTY, skipping confirmation.\n";
   }
 
   static std::conditional_t<AreWeMT, std::mutex, std::monostate> Mtx;
@@ -36,11 +36,11 @@ int UnlockTool::Run(void) {
     std::conditional_t<AreWeMT, std::unique_lock<std::mutex>, nop_t> lck(Mtx); \
                                                                                \
     if (IsVerbose())                                                           \
-      HumanOut() << llvm::formatv("Unlocking {0}...\n",                        \
+      houts() << llvm::formatv("Unlocking {0}...\n",                        \
                                   BOOST_PP_STRINGIZE(var)).str();                    \
     (var).__force_reset_access();                                              \
     if (IsVerbose())                                                           \
-      HumanOut() << llvm::formatv("Unlocked {0}.\n",                           \
+      houts() << llvm::formatv("Unlocked {0}.\n",                           \
                                   BOOST_PP_STRINGIZE(var)).str();                    \
   } while (false)
 

@@ -232,7 +232,7 @@ int IDATool::Run(void) {
       fs::path sav_path = tmp_dir / (splitDbgInfo.filename().string() + ".debug");
       if (::rename(sav_path.c_str(), splitDbgInfo.c_str()) < 0) {
         int err = errno;
-        HumanOut() << llvm::formatv("failed to restore split debug info file: {0}\n",
+        houts() << llvm::formatv("failed to restore split debug info file: {0}\n",
                                     strerror(err)).str();
       }
     }

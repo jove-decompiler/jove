@@ -7,7 +7,7 @@
 #include "run.h"
 #include "symbolizer.h"
 #include "recovery.h"
-#include "unbuffered.h"
+#include "cstd_output.h"
 
 #include <functional>
 #include <memory>
@@ -26,9 +26,11 @@ class raw_fd_ostream;
 
 namespace jove {
 
+struct end_of_tool_exception {};
+
 class Tool : public VerboseThing {
-  llvm::raw_ostream *HumanOutputStreamPtr;
-  std::unique_ptr<llvm::raw_fd_ostream> HumanOutputFileStream;
+  FILE *hfilep = nullptr;
+  FILE *tfilep = nullptr;
 
 public:
   llvm::cl::OptionCategory JoveCategory;
@@ -47,6 +49,8 @@ public: /* FIXME */
   llvm::cl::opt<std::string> opt_TemporaryDir;
   llvm::cl::opt<bool> opt_NoDeleteTemporaryDir;
   llvm::cl::opt<bool> opt_DumbTerm;
+  llvm::cl::opt<std::string> opt_OutputForHumans;
+  llvm::cl::opt<std::string> opt_ToolOutput;
 
   std::mutex _temp_dir_mtx;
   std::string _temp_dir;
@@ -72,8 +76,9 @@ public:
   void UpdateVerbosity(void);
   virtual int Run(void) = 0;
 
-protected:
-  void HumanOutToFile(const std::string &path);
+/*protected*/ public:
+  void OutputForHumansToFile(const char *);
+  void ToolOutputToFile(const char *);
 
   [[noreturn]] void die(const std::string &reason);
   void warn(const char *file, int line);
@@ -86,13 +91,8 @@ protected:
   }
 
 public:
-#if 0
-  UnbufferedOutput HumanOut(void) {
-    return {};
-  }
-#else
-  llvm::raw_ostream &HumanOut(void) { return *HumanOutputStreamPtr; }
-#endif
+  CStdOutput houts(void) { return CStdOutput(this->hfilep); }
+  CStdOutput touts(void) { return CStdOutput(this->tfilep); }
 
   template <typename ComputeArgs>
   pid_t RunExecutable(const std::string &exe_path,
@@ -323,10 +323,10 @@ struct BaseJVTool : public Tool {
 
   static std::optional<size_t> jvSize(void); /* parses $JVSIZE */
   static size_t jvCreationSize(void);
-  static std::string cow_copy_if_possible(const std::string &filename);
+  static std::pair<std::string, bool> cow_copy_if_possible(const std::string &filename);
 };
 
-enum class ToolKind { Standard, SingleThreaded, CopyOnWrite };
+enum class ToolKind { Standard, SingleThreaded, CopyOnWrite, Dual };
 
 constexpr bool IsToolKindCopyOnWrite(ToolKind Kind) {
   return Kind == ToolKind::CopyOnWrite;
@@ -345,11 +345,36 @@ struct JVTool<ToolKind::Standard> : public BaseJVTool<> {
 template <>
 struct JVTool<ToolKind::CopyOnWrite> : public BaseJVTool<>  {
   JVTool()
-      : BaseJVTool(
-            boost::interprocess::open_copy_on_write,
-            (jv_filename = cow_copy_if_possible(get_path_to_jv())).c_str()) {
+      : BaseJVTool(boost::interprocess::open_copy_on_write, ({
+           std::tie(jv_filename, is_jv_cow_copy) = cow_copy_if_possible(get_path_to_jv());
+           jv_filename.c_str(); })) {
     if (is_jv_cow_copy)
       ::unlink(path_to_jv().c_str());
+#if 0
+    if (char *var = getenv("JVFORCE")) {
+      if (var[0] == '1')
+        forcefully_unlock(jv);
+    }
+#endif
+  }
+};
+
+template <>
+struct JVTool<ToolKind::Dual> : public BaseJVTool<>  {
+  jv_file_t initial_jv_file;
+  /*const*/ jv_t &initial_jv;
+  static std::string initial_jv_filename; /* XXX must set this *before* ctor */
+  static bool is_initial_jv_cow_copy;
+
+  JVTool()
+      : BaseJVTool(boost::interprocess::open_or_create,
+                   (jv_filename = get_path_to_jv()).c_str(), jvCreationSize()),
+        initial_jv_file(boost::interprocess::open_copy_on_write, ({
+               std::tie(initial_jv_filename, is_initial_jv_cow_copy) = cow_copy_if_possible(get_path_to_jv());
+               initial_jv_filename.c_str(); })),
+        initial_jv(*initial_jv_file.find_or_construct<jv_t>("JV")(initial_jv_file)) {
+    if (is_initial_jv_cow_copy)
+      ::unlink(initial_jv_filename.c_str());
 #if 0
     if (char *var = getenv("JVFORCE")) {
       if (var[0] == '1')

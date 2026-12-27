@@ -76,7 +76,7 @@ int CallStackTool::Run(void) {
 
   if (tidvec.empty()) {
     if (IsVerbose())
-      HumanOut() << "no callstack files found\n";
+      houts() << "no callstack files found\n";
     return 0;
   }
 
@@ -115,7 +115,7 @@ int CallStackTool::Run(void) {
         {
           std::unique_lock<std::mutex> lck(mtx);
 
-          HumanOut() << llvm::formatv("==== thread {0} ====\n", tid).str();
+          houts() << llvm::formatv("==== thread {0} ====\n", tid).str();
 
           for (; *ptr; ++ptr) {
             uint64_t X = *ptr;
@@ -125,7 +125,7 @@ int CallStackTool::Run(void) {
 
 #if 0
             if (IsVerbose())
-              HumanOut() << llvm::formatv("JV_{0}_{1}\n", BIdx, BBIdx);
+              houts() << llvm::formatv("JV_{0}_{1}\n", BIdx, BBIdx);
 #endif
 
             if (is_binary_index_valid(BIdx) &&
@@ -163,7 +163,7 @@ void CallStackTool::FindCallStackFiles(const fs::path &dir,
       if (match.size() == 2) {
         tidvec.push_back(std::stoul(match[1].str()));
         if (IsVeryVerbose())
-          HumanOut() << llvm::formatv("Found: {0}\n", entry.path().string()).str();
+          houts() << llvm::formatv("Found: {0}\n", entry.path().string()).str();
       }
     }
   }

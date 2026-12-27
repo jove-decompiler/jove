@@ -7792,7 +7792,7 @@ int llvm_t<MT, MinSize>::TranslateBasicBlock(TranslateContext &TC) {
 #if 0
           if (!(idx >= tcg_num_globals)) {
             char buf[256];
-            HumanOut() << "WTF? "
+            houts() << "WTF? "
                        << idx << " "
                        << jv_tcg_get_arg_str(buf, sizeof(buf),
                                              op->args[nb_oargs + i])
@@ -7828,7 +7828,7 @@ int llvm_t<MT, MinSize>::TranslateBasicBlock(TranslateContext &TC) {
 #if 0
           if (!(idx >= tcg_num_globals)) {
             char buf[256];
-            HumanOut() << "WTF? "
+            houts() << "WTF? "
                        << idx << " "
                        << jv_tcg_get_arg_str(buf, sizeof(buf), op->args[i])
                        << '\n';

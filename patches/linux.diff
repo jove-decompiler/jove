@@ -1,8 +1,8 @@
 diff --git a/arch/arm64/include/asm/cpucaps.h b/arch/arm64/include/asm/cpucaps.h
-index 9d769291a306..67e4cf0188b3 100644
+index 0c3bfbe99aad..b38e40c2f6c1 100644
 --- a/arch/arm64/include/asm/cpucaps.h
 +++ b/arch/arm64/include/asm/cpucaps.h
-@@ -1,34 +1,35 @@
+@@ -1,35 +1,38 @@
  /* SPDX-License-Identifier: GPL-2.0-only */
  
  #ifndef __ASM_CPUCAPS_H
@@ -10,23 +10,23 @@ index 9d769291a306..67e4cf0188b3 100644
  
  #include <asm/cpucap-defs.h>
  
- #ifndef __ASSEMBLY__
+ #ifndef __ASSEMBLER__
  #include <linux/types.h>
  /*
   * Check whether a cpucap is possible at compiletime.
   */
  static __always_inline bool
  cpucap_is_possible(const unsigned int cap)
-+#if 0
  {
++#ifdef JOVE
++	return false;
++#else
  	compiletime_assert(__builtin_constant_p(cap),
  			   "cap must be a constant");
  	compiletime_assert(cap < ARM64_NCAPS,
  			   "cap must be < ARM64_NCAPS");
  
  	switch (cap) {
- 	case ARM64_HAS_PAN:
- 		return IS_ENABLED(CONFIG_ARM64_PAN);
  	case ARM64_HAS_EPAN:
  		return IS_ENABLED(CONFIG_ARM64_EPAN);
  	case ARM64_SVE:
@@ -38,16 +38,18 @@ index 9d769291a306..67e4cf0188b3 100644
  	case ARM64_HAS_CNP:
  		return IS_ENABLED(CONFIG_ARM64_CNP);
  	case ARM64_HAS_ADDRESS_AUTH:
-@@ -60,23 +61,28 @@ cpucap_is_possible(const unsigned int cap)
- 		return IS_ENABLED(CONFIG_ARM64_ERRATUM_2658417);
- 	case ARM64_WORKAROUND_CAVIUM_23154:
- 		return IS_ENABLED(CONFIG_CAVIUM_ERRATUM_23154);
- 	case ARM64_WORKAROUND_NVIDIA_CARMEL_CNP:
- 		return IS_ENABLED(CONFIG_NVIDIA_CARMEL_CNP_ERRATUM);
- 	case ARM64_WORKAROUND_REPEAT_TLBI:
- 		return IS_ENABLED(CONFIG_ARM64_WORKAROUND_REPEAT_TLBI);
+ 	case ARM64_HAS_GENERIC_AUTH:
+ 		return IS_ENABLED(CONFIG_ARM64_PTR_AUTH);
+ 	case ARM64_HAS_GIC_PRIO_MASKING:
+@@ -63,24 +66,25 @@ cpucap_is_possible(const unsigned int cap)
+ 	case ARM64_WORKAROUND_REPEAT_TLBI_SYNC:
+ 		return IS_ENABLED(CONFIG_ARM64_WORKAROUND_REPEAT_TLBI_SYNC);
  	case ARM64_WORKAROUND_SPECULATIVE_SSBS:
  		return IS_ENABLED(CONFIG_ARM64_ERRATUM_3194386);
+ 	case ARM64_WORKAROUND_4193714:
+ 		return IS_ENABLED(CONFIG_ARM64_ERRATUM_4193714);
+ 	case ARM64_WORKAROUND_NXP_ERR050104:
+ 		return IS_ENABLED(CONFIG_NXP_IMX8QM_ERRATUM_ERR050104);
  	case ARM64_MPAM:
  		/*
  		 * KVM MPAM support doesn't rely on the host kernel supporting MPAM.
@@ -55,25 +57,21 @@ index 9d769291a306..67e4cf0188b3 100644
  		return true;
  	case ARM64_HAS_PMUV3:
  		return IS_ENABLED(CONFIG_HW_PERF_EVENTS);
+ 	case ARM64_HAS_LSUI:
+ 		return IS_ENABLED(CONFIG_ARM64_LSUI);
  	}
  
  	return true;
- }
-+#else
-+{
-+	return false;
-+}
 +#endif
- #endif /* __ASSEMBLY__ */
+ }
+ #endif /* __ASSEMBLER__ */
  
  #endif /* __ASM_CPUCAPS_H */
 diff --git a/lib/Makefile b/lib/Makefile
-index 1ab2c4be3b66..19a21fcce7a0 100644
+index 3cccf03b443b..283b15efcde5 100644
 --- a/lib/Makefile
 +++ b/lib/Makefile
-@@ -40,40 +40,41 @@ lib-y := ctype.o string.o vsprintf.o cmdline.o \
- 	 is_single_threaded.o plist.o decompress.o kobject_uevent.o \
- 	 earlycpio.o seq_buf.o siphash.o dec_and_lock.o \
+@@ -42,40 +42,41 @@ lib-y := ctype.o string.o vsprintf.o cmdline.o \
  	 nmi_backtrace.o win_minmax.o memcat_p.o \
  	 buildid.o objpool.o iomem_copy.o sys_info.o
  
@@ -84,6 +82,8 @@ index 1ab2c4be3b66..19a21fcce7a0 100644
  
  lib-y	+= kobject.o klist.o
  obj-y	+= lockref.o
+ 
+ CONTEXT_ANALYSIS_rhashtable.o := y
  
  obj-y += bcd.o sort.o parser.o debug_locks.o random32.o \
  	 bust_spinlocks.o kasprintf.o bitmap.o scatterlist.o \
@@ -98,8 +98,8 @@ index 1ab2c4be3b66..19a21fcce7a0 100644
  obj-$(CONFIG_TEST_HEXDUMP) += test_hexdump.o
  obj-y += kstrtox.o
  obj-$(CONFIG_FIND_BIT_BENCHMARK) += find_bit_benchmark.o
+ obj-$(CONFIG_REGION_ALLOC_BENCHMARK) += region_alloc_benchmark.o
  obj-$(CONFIG_FIND_BIT_BENCHMARK_RUST) += find_bit_benchmark_rust.o
- obj-$(CONFIG_TEST_BPF) += test_bpf.o
  test_dhry-objs := dhry_1.o dhry_2.o dhry_run.o
  obj-$(CONFIG_TEST_DHRY) += test_dhry.o
  obj-$(CONFIG_TEST_FIRMWARE) += test_firmware.o
@@ -111,8 +111,8 @@ index 1ab2c4be3b66..19a21fcce7a0 100644
  CFLAGS_test_ubsan.o += $(call cc-disable-warning, unused-but-set-variable)
  UBSAN_SANITIZE_test_ubsan.o := y
  obj-$(CONFIG_TEST_KSTRTOX) += test-kstrtox.o
- obj-$(CONFIG_TEST_MIN_HEAP) += test_min_heap.o
  obj-$(CONFIG_TEST_LKM) += test_module.o
+ obj-$(CONFIG_TEST_VMALLOC) += test_vmalloc.o
 diff --git a/lib/jove.c b/lib/jove.c
 new file mode 100644
 index 000000000000..3d007ac47e47
@@ -791,10 +791,10 @@ index 000000000000..3d007ac47e47
 +}
 +}
 diff --git a/scripts/Makefile.clang b/scripts/Makefile.clang
-index b67636b28c35..1dbea8f17576 100644
+index b67636b28c35..53f1389e88fd 100644
 --- a/scripts/Makefile.clang
 +++ b/scripts/Makefile.clang
-@@ -21,22 +21,36 @@ ifeq ($(CLANG_TARGET_FLAGS),)
+@@ -21,22 +21,37 @@ ifeq ($(CLANG_TARGET_FLAGS),)
  $(error add '--target=' option to scripts/Makefile.clang)
  else
  CLANG_FLAGS	+= --target=$(CLANG_TARGET_FLAGS)
@@ -818,8 +818,9 @@ index b67636b28c35..1dbea8f17576 100644
 +
 +ifneq ($(JOVE_HELPERS),)
 +
-+CLANG_FLAGS += -Xclang -load \
-+               -Xclang /usr/local/lib/libcarbon-collect-19.so \
++CLANG_FLAGS += -DJOVE \
++               -Xclang -load \
++               -Xclang /usr/local/lib64/libcarbon-collect-19.so \
 +               -Xclang -add-plugin \
 +               -Xclang carbon-collect \
 +               -Xclang -plugin-arg-carbon-collect \
@@ -831,102 +832,58 @@ index b67636b28c35..1dbea8f17576 100644
 +
  KBUILD_CPPFLAGS	+= $(CLANG_FLAGS)
  export CLANG_FLAGS
-diff --git a/tools/perf/Makefile.perf b/tools/perf/Makefile.perf
-index 47c906b807ef..7ed817403fc0 100644
---- a/tools/perf/Makefile.perf
-+++ b/tools/perf/Makefile.perf
-@@ -1161,40 +1161,41 @@ install-python_ext:
- 
- # 'make install-doc' should call 'make -C Documentation install'
- $(INSTALL_DOC_TARGETS):
- 	$(Q)$(MAKE) -C $(DOC_DIR) O=$(OUTPUT) $(@:-doc=) ASCIIDOC_EXTRA=$(ASCIIDOC_EXTRA) subdir=
- 
- ### Cleaning rules
- 
- python-clean:
- 	$(python-clean)
- 
- SKEL_OUT := $(abspath $(OUTPUT)util/bpf_skel)
- SKEL_TMP_OUT := $(abspath $(SKEL_OUT)/.tmp)
- SKELETONS := $(SKEL_OUT)/bpf_prog_profiler.skel.h
- SKELETONS += $(SKEL_OUT)/bperf_leader.skel.h $(SKEL_OUT)/bperf_follower.skel.h
- SKELETONS += $(SKEL_OUT)/bperf_cgroup.skel.h $(SKEL_OUT)/func_latency.skel.h
- SKELETONS += $(SKEL_OUT)/off_cpu.skel.h $(SKEL_OUT)/lock_contention.skel.h
- SKELETONS += $(SKEL_OUT)/kwork_trace.skel.h $(SKEL_OUT)/sample_filter.skel.h
- SKELETONS += $(SKEL_OUT)/kwork_top.skel.h $(SKEL_OUT)/syscall_summary.skel.h
- SKELETONS += $(SKEL_OUT)/bench_uprobe.skel.h
- SKELETONS += $(SKEL_OUT)/augmented_raw_syscalls.skel.h
-+SKELETONS += $(SKEL_OUT)/jove_augmented_raw_syscalls.skel.h
- 
- $(SKEL_TMP_OUT) $(LIBAPI_OUTPUT) $(LIBBPF_OUTPUT) $(LIBPERF_OUTPUT) $(LIBSUBCMD_OUTPUT) $(LIBSYMBOL_OUTPUT):
- 	$(Q)$(MKDIR) -p $@
- 
- ifeq ($(CONFIG_PERF_BPF_SKEL),y)
- BPFTOOL := $(SKEL_TMP_OUT)/bootstrap/bpftool
- # Get Clang's default includes on this system, as opposed to those seen by
- # '--target=bpf'. This fixes "missing" files on some architectures/distros,
- # such as asm/byteorder.h, asm/socket.h, asm/sockios.h, sys/cdefs.h etc.
- #
- # Use '-idirafter': Don't interfere with include mechanics except where the
- # build would have failed anyways.
- define get_sys_includes
- $(shell $(1) $(2) -v -E - </dev/null 2>&1 \
-        | sed -n '/<...> search starts here:/,/End of search list./{ s| \(/.*\)|-idirafter \1|p }') \
- $(shell $(1) $(2) -dM -E - </dev/null | grep '__riscv_xlen ' | awk '{printf("-D__riscv_xlen=%d -D__BITS_PER_LONG=%d", $$3, $$3)}')
- endef
- 
- ifneq ($(CROSS_COMPILE),)
- CLANG_TARGET_ARCH = --target=$(notdir $(CROSS_COMPILE:%-=%))
-@@ -1239,40 +1240,44 @@ VMLINUX_BTF ?= $(firstword $(VMLINUX_BTF_PATHS))
- ifeq ($(VMLINUX_H),)
-   ifeq ($(VMLINUX_BTF),)
-     $(error Missing bpftool input for generating vmlinux.h)
+diff --git a/tools/perf/bpf_skel.mak b/tools/perf/bpf_skel.mak
+index d21b84da2e05..8b3512bf8d17 100644
+--- a/tools/perf/bpf_skel.mak
++++ b/tools/perf/bpf_skel.mak
+@@ -87,38 +87,42 @@ ifeq ($(VMLINUX_H_FILE),)
    endif
  endif
  
- $(SKEL_OUT)/vmlinux.h: $(VMLINUX_BTF) $(BPFTOOL) $(VMLINUX_H)
- ifeq ($(VMLINUX_H),)
+ $(VMLINUX_H): $(VMLINUX_BTF) $(BPFTOOL) $(VMLINUX_H_FILE)
+ 	$(call rule_mkdir)
+ ifeq ($(VMLINUX_H_FILE),)
  	$(QUIET_GEN)$(BPFTOOL) btf dump file $< format c > $@
  else
- 	$(Q)cp "$(VMLINUX_H)" $@
+ 	$(Q)cp "$(VMLINUX_H_FILE)" $@
  endif
  
- $(SKEL_TMP_OUT)/%.bpf.o: $(OUTPUT)PERF-VERSION-FILE util/bpf_skel/perf_version.h | $(SKEL_TMP_OUT)
- $(SKEL_TMP_OUT)/%.bpf.o: util/bpf_skel/%.bpf.c $(LIBBPF) $(SKEL_OUT)/vmlinux.h
- 	$(QUIET_CLANG)$(CLANG) -g -O2 -fno-stack-protector --target=bpf \
- 	  $(CLANG_OPTIONS) $(BPF_INCLUDE) $(TOOLS_UAPI_INCLUDE) \
+ # Consolidated Pattern rule for $(dir)/bpf_skel/
+ $(SKEL_TMP_OUT)/%.bpf.o: $(srctree)/tools/perf/$(dir)/bpf_skel/%.bpf.c $(LIBBPF_HDRS) $(VMLINUX_H) $(OUTPUT)PERF-VERSION-FILE util/bpf_skel/perf_version.h
+ 	$(call rule_mkdir)
+ 	$(QUIET_BPF_CC)
+ 	$(Q)$(BPF_CC) -g -O2 \
+ 	  $(BPF_OPTIONS) $(EXTRA_BPF_FLAGS) $(BPF_INCLUDE) $(TOOLS_UAPI_INCLUDE) \
  	  -include $(OUTPUT)PERF-VERSION-FILE -include util/bpf_skel/perf_version.h \
- 	  -c $(filter util/bpf_skel/%.bpf.c,$^) -o $@
- 
+ 	  -fms-extensions \
+ 	  -c $< -o $@
++ 
 +$(SKEL_TMP_OUT)/jove_augmented_raw_syscalls.bpf.o: CLANG_OPTIONS += -std=gnu18
 +$(SKEL_TMP_OUT)/jove_augmented_raw_syscalls.bpf.o: BPF_INCLUDE += -I$(srctree)/../boost/libs/preprocessor/include
 +$(SKEL_TMP_OUT)/jove_augmented_raw_syscalls.bpf.o: BPF_INCLUDE += -I$(srctree)/../lib
-+
- $(SKEL_OUT)/%.skel.h: $(SKEL_TMP_OUT)/%.bpf.o | $(BPFTOOL)
- 	$(QUIET_GENSKEL)$(BPFTOOL) gen skeleton $< > $@
  
- bpf-skel: $(SKELETONS)
+ $(SKEL_OUT)/%.skel.h: $(SKEL_TMP_OUT)/%.bpf.o $(BPFTOOL)
+ 	$(call rule_mkdir)
+ 	$(QUIET_GENSKEL)
+ 	$(Q)$(BPFTOOL) gen skeleton $< > $@
  
  .PRECIOUS: $(SKEL_TMP_OUT)/%.bpf.o
  
  else # CONFIG_PERF_BPF_SKEL
- 
- bpf-skel:
- 
+ .PHONY: bpf-skel-prepare
+ bpf-skel-prepare:
+ 	@:
  endif # CONFIG_PERF_BPF_SKEL
  
- bpf-skel-clean:
- 	$(call QUIET_CLEAN, bpf-skel) $(RM) -r $(SKEL_TMP_OUT) $(SKELETONS) $(SKEL_OUT)/vmlinux.h
+ clean:
+ 	$(call QUIET_CLEAN, bpf-skel) $(RM) -r $(SKEL_TOOL_TMP_OUT) $(OUTPUT)bench/bpf_skel/.tmp $(SKEL_TOOL_OUT)/*.skel.h $(OUTPUT)bench/bpf_skel/*.skel.h $(SKEL_TOOL_OUT)/vmlinux.h
  
- clean:: $(LIBAPI)-clean $(LIBBPF)-clean $(LIBSUBCMD)-clean $(LIBSYMBOL)-clean $(LIBPERF)-clean \
- 		arm64-sysreg-defs-clean fixdep-clean python-clean bpf-skel-clean \
- 		tests-coresight-targets-clean
- 	$(call QUIET_CLEAN, core-objs)  $(RM) $(LIBPERF_A) $(OUTPUT)perf-archive \
+ .PHONY: clean
 diff --git a/tools/perf/builtin-record.c b/tools/perf/builtin-record.c
-index d76f01956e33..4cf682fb6446 100644
+index 6b3d71103370..876dd18ff1be 100644
 --- a/tools/perf/builtin-record.c
 +++ b/tools/perf/builtin-record.c
-@@ -1,30 +1,39 @@
+@@ -1,29 +1,38 @@
  // SPDX-License-Identifier: GPL-2.0
  /*
   * builtin-record.c
@@ -936,7 +893,7 @@ index d76f01956e33..4cf682fb6446 100644
   * later analysis via perf report.
   */
  #include "builtin.h"
- 
++ 
 +#ifdef HAVE_LIBBPF_SUPPORT
 +#include <bpf/bpf.h>
 +#include <bpf/libbpf.h>
@@ -945,13 +902,14 @@ index d76f01956e33..4cf682fb6446 100644
 +#include "bpf_skel/jove_augmented_raw_syscalls.skel.h"
 +#endif
 +#endif
-+
+ 
  #include "util/build-id.h"
  #include <subcmd/parse-options.h>
  #include <internal/xyarray.h>
  #include "util/parse-events.h"
  #include "util/config.h"
  
+ #include "util/arm64-frame-pointer-unwind-support.h"
  #include "util/callchain.h"
  #include "util/cgroup.h"
  #include "util/header.h"
@@ -964,9 +922,7 @@ index d76f01956e33..4cf682fb6446 100644
  #include "util/target.h"
  #include "util/session.h"
  #include "util/tool.h"
- #include "util/stat.h"
- #include "util/symbol.h"
-@@ -144,74 +153,90 @@ enum thread_spec {
+@@ -146,74 +155,90 @@ enum thread_spec {
  
  static const char *thread_spec_tags[THREAD_SPEC__MAX] = {
  	"undefined", "cpu", "core", "package", "numa", "user"
@@ -1057,7 +1013,7 @@ index d76f01956e33..4cf682fb6446 100644
  }
  #endif
  
-@@ -2480,70 +2505,103 @@ static int __cmd_record(struct record *rec, int argc, const char **argv)
+@@ -2548,70 +2573,104 @@ static int __cmd_record(struct record *rec, int argc, const char **argv)
  
  	if (rec->opts.kcore &&
  	    !record__kcore_readable(&session->machines.host)) {
@@ -1092,8 +1048,9 @@ index d76f01956e33..4cf682fb6446 100644
 +
 +		//rec->skel->bss->the_pid = rec->evlist->workload.pid;
 +		bool value = true;
-+		err = bpf_map_update_elem(bpf_map__fd(rec->skel->maps.pids_unfiltered),
-+                                          &rec->evlist->workload.pid, &value, BPF_ANY);
++		err = bpf_map_update_elem(
++			bpf_map__fd(rec->skel->maps.pids_unfiltered),
++			&rec->evlist->workload.pid, &value, BPF_ANY);
 +		}
  	}
  
@@ -1103,7 +1060,7 @@ index d76f01956e33..4cf682fb6446 100644
  	 * because we synthesize event name through the pipe
  	 * and need the id for that.
  	 */
- 	if (data->is_pipe && rec->evlist->core.nr_entries == 1)
+ 	if (data->is_pipe && evlist__nr_entries(rec->evlist) == 1)
  		rec->opts.sample_id = true;
  
  	if (rec->timestamp_filename && perf_data__is_pipe(data)) {
@@ -1143,7 +1100,7 @@ index d76f01956e33..4cf682fb6446 100644
 +#endif
  	/* Debug message used by test scripts */
  	pr_debug3("perf record done opening and mmapping events\n");
- 	env->comp_mmap_len = session->evlist->core.mmap_len;
+ 	env->comp_mmap_len = evlist__core(session->evlist)->mmap_len;
  
  	if (rec->opts.kcore) {
  		err = record__kcore_copy(&session->machines.host, data);
@@ -1161,7 +1118,7 @@ index d76f01956e33..4cf682fb6446 100644
  		pr_warning("WARNING: No sample_id_all support, falling back to unordered processing\n");
  		rec->tool.ordered_events = false;
  	}
-@@ -3631,40 +3689,42 @@ static struct option __record_options[] = {
+@@ -3670,40 +3729,42 @@ static struct option __record_options[] = {
  		     "Listen on ctl-fd descriptor for command to control measurement ('enable': enable events, 'disable': disable events,\n"
  		     "\t\t\t  'snapshot': AUX area tracing snapshot).\n"
  		     "\t\t\t  Optionally send control command completion ('ack\\n') to ack-fd descriptor.\n"
@@ -1183,7 +1140,10 @@ index d76f01956e33..4cf682fb6446 100644
  		     "Dump off-cpu samples if off-cpu time exceeds this threshold (in milliseconds). (Default: 500ms)",
  		     record__parse_off_cpu_thresh),
 +	OPT_BOOLEAN(0, "jove_syscalls", &jove_syscalls,
-+		    "Augmented raw syscalls (jove)"),
++			"Augmented raw syscalls (jove)"),
+ 	OPT_BOOLEAN_SET(0, "data-mmap", &record.opts.record_data_mmap,
+ 			&record.opts.record_data_mmap_set,
+ 			"Record mmap events for non-executable mappings"),
  	OPT_END()
  };
  
@@ -1192,19 +1152,16 @@ index d76f01956e33..4cf682fb6446 100644
  static int record__mmap_cpu_mask_init(struct mmap_cpu_mask *mask, struct perf_cpu_map *cpus)
  {
  	struct perf_cpu cpu;
- 	int idx;
+ 	unsigned int idx;
  
  	if (cpu_map__is_dummy(cpus))
  		return 0;
  
  	perf_cpu_map__for_each_cpu_skip_any(cpu, idx, cpus) {
- 		/* Return ENODEV is input cpu is greater than max cpu */
- 		if ((unsigned long)cpu.cpu > mask->nbits)
+ 		/* Return ENODEV if the CPU index is outside the mask. */
+ 		if ((unsigned long)cpu.cpu >= mask->nbits)
  			return -ENODEV;
- 		__set_bit(cpu.cpu, mask->bits);
- 	}
- 
-@@ -4037,40 +4097,52 @@ static int record__init_thread_masks(struct record *rec)
+@@ -4079,40 +4140,52 @@ static int record__init_thread_masks(struct record *rec)
  		break;
  	case THREAD_SPEC__CORE:
  		ret = record__init_thread_core_masks(rec, cpus);
@@ -1257,7 +1214,8 @@ index d76f01956e33..4cf682fb6446 100644
  
  	rec->evlist = evlist__new();
  	if (rec->evlist == NULL)
-@@ -4100,40 +4172,73 @@ int cmd_record(int argc, const char **argv)
+@@ -4144,40 +4217,73 @@ int cmd_record(int argc, const char **argv)
+ 		usage_with_options_msg(record_usage, record_options,
  			"cgroup monitoring only available in system-wide mode");
  
  	}
@@ -1277,7 +1235,7 @@ index d76f01956e33..4cf682fb6446 100644
  		}
  		record.opts.record_switch_events = true;
  	}
- 
++ 
 +#ifdef HAVE_BPF_SKEL
 +	if (!jove_syscalls)
 +		goto skip_augmentation;
@@ -1310,28 +1268,27 @@ index d76f01956e33..4cf682fb6446 100644
 +	}
 +skip_augmentation:
 +#endif
-+
- 	if (!rec->buildid_mmap) {
- 		pr_debug("Disabling build id in synthesized mmap2 events.\n");
- 		symbol_conf.no_buildid_mmap2 = true;
- 	} else if (rec->buildid_mmap_set) {
- 		/*
- 		 * Explicitly passing --buildid-mmap disables buildid processing
- 		 * and cache generation.
- 		 */
- 		rec->no_buildid = true;
- 	}
+ 
  	if (rec->buildid_mmap && !perf_can_record_build_id()) {
  		pr_warning("Missing support for build id in kernel mmap events.\n"
  			   "Disable this warning with --no-buildid-mmap\n");
  		rec->buildid_mmap = false;
  	}
+ 
  	if (rec->buildid_mmap) {
  		/* Enable perf_event_attr::build_id bit. */
  		rec->opts.build_id = true;
+ 		/* Disable build-ID table in the header. */
+ 		rec->no_buildid = true;
+ 	} else {
+ 		pr_debug("Disabling build id in synthesized mmap2 events.\n");
+ 		symbol_conf.no_buildid_mmap2 = true;
  	}
  
-@@ -4337,40 +4442,43 @@ int cmd_record(int argc, const char **argv)
+ 	if (rec->no_buildid_set && rec->no_buildid) {
+ 		/* -B implies -N for historic reasons. */
+ 		rec->no_buildid_cache = true;
+@@ -4390,40 +4496,43 @@ int cmd_record(int argc, const char **argv)
  
  	if (rec->off_cpu) {
  		err = record__config_off_cpu(rec);

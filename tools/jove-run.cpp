@@ -265,7 +265,7 @@ int RunTool::Run(void) {
   aassert(SetAutomaticReaping(false));
 
   if (!opts.HumanOutput.empty())
-    HumanOutToFile(opts.HumanOutput);
+    OutputForHumansToFile(opts.HumanOutput.c_str());
 
   const bool WillChroot = !(opts.NoChroot || opts.ForeignLibs);
   const bool LivingDangerously = !WillChroot && !opts.ForeignLibs;
@@ -343,7 +343,7 @@ struct ScopedMount {
         const int err = errno;
 
         if (tool.IsVerbose())
-          tool.HumanOut() << llvm::formatv("mount(\"{0}\", \"{1}\", \"{2}\", {3:x}, {4}) failed: {5}\n",
+          tool.houts() << llvm::formatv("mount(\"{0}\", \"{1}\", \"{2}\", {3:x}, {4}) failed: {5}\n",
                   this->source,
                   this->target,
                   this->filesystemtype,
@@ -375,24 +375,24 @@ struct ScopedMount {
         case EBUSY:
           if (retries++ < MAX_UMOUNT_RETRIES) {
             if (tool.IsVerbose())
-              tool.HumanOut() << llvm::formatv("retrying umount of {0} shortly...\n", this->target).str();
+              tool.houts() << llvm::formatv("retrying umount of {0} shortly...\n", this->target).str();
 
             usleep(10000 /* 0.01 s */);
           } else {
-            tool.HumanOut() << llvm::formatv("unmounting {0} failed: EBUSY...\n", this->target).str();
+            tool.houts() << llvm::formatv("unmounting {0} failed: EBUSY...\n", this->target).str();
             return;
           }
           /* fallthrough */
 
         default:
-          tool.HumanOut() << llvm::formatv("umount(\"{0}\") failed: {1}\n",
+          tool.houts() << llvm::formatv("umount(\"{0}\") failed: {1}\n",
                                            this->target,
                                            strerror(err)).str();
           return;
         }
       } else {
         if (tool.IsVerbose())
-          tool.HumanOut() << llvm::formatv("unmounted {0}.\n", this->target).str();
+          tool.houts() << llvm::formatv("unmounted {0}.\n", this->target).str();
 
         /* unmount suceeded */
         break;
@@ -407,7 +407,7 @@ void RunTool::DropPrivileges(void) {
 
     if (::setgid(gid) < 0) {
       int err = errno;
-      HumanOut() << llvm::formatv("setgid failed: {0}", strerror(err)).str();
+      houts() << llvm::formatv("setgid failed: {0}", strerror(err)).str();
     }
   }
 
@@ -416,7 +416,7 @@ void RunTool::DropPrivileges(void) {
 
     if (::setuid(uid) < 0) {
       int err = errno;
-      HumanOut() << llvm::formatv("setuid failed: {0}", strerror(err)).str();
+      houts() << llvm::formatv("setuid failed: {0}", strerror(err)).str();
     }
   }
 }
@@ -464,7 +464,7 @@ int RunTool::DoRun(void) {
     throw std::runtime_error("mkfifo failed: " + std::string(strerror(errno)));
 
   if (IsVeryVerbose())
-    HumanOut() << llvm::formatv("created fifo at \"{0}\"\n", fifo_path).str();
+    houts() << llvm::formatv("created fifo at \"{0}\"\n", fifo_path).str();
 
   if (::chmod(fifo_path.c_str(), 0666) < 0)
     throw std::runtime_error(
@@ -541,7 +541,7 @@ int RunTool::DoRun(void) {
 
   auto KillFifoChild = [&](void) -> void {
     if (IsVeryVerbose())
-      HumanOut() << "killing FifoChild\n";
+      houts() << "killing FifoChild\n";
 
     ip_scoped_lock<ip_mutex> e_lck(shared_data.mtx,
                                    boost::interprocess::defer_lock);
@@ -563,7 +563,7 @@ int RunTool::DoRun(void) {
     struct pollfd pfd = {.fd = pidfd.get(), .events = POLLIN};
 
     if (IsVeryVerbose())
-      HumanOut() << "polling...\n";
+      houts() << "polling...\n";
 
     int poll_ret = sys::retry_eintr(::poll, &pfd, 1, timeout);
     if (poll_ret < 0) {
@@ -573,7 +573,7 @@ int RunTool::DoRun(void) {
     }
 
     if (IsVeryVerbose())
-      HumanOut() << "polled.\n";
+      houts() << "polled.\n";
 
     return poll_ret == 0;
   };
@@ -798,7 +798,7 @@ int RunTool::DoRun(void) {
     {
       int pipefd[2] = {-1, -1};
       if (::pipe(pipefd) < 0) {
-        HumanOut() << "pipe(2) failed. bug?\n";
+        houts() << "pipe(2) failed. bug?\n";
         return 1;
       }
 
@@ -824,7 +824,7 @@ int RunTool::DoRun(void) {
       std::string sav_path = binary.path_str() + ".jove.sav";
       if (::link(binary.path(), sav_path.c_str()) < 0) {
         int err = errno;
-        HumanOut() << llvm::formatv("failed to create hard link for {0}: {1}\n",
+        houts() << llvm::formatv("failed to create hard link for {0}: {1}\n",
                                     binary.path_str(), strerror(err)).str();
         return 1;
       }
@@ -847,7 +847,7 @@ int RunTool::DoRun(void) {
       if (::link(chrooted_path.c_str(), new_path.c_str()) < 0) {
         if (IsVerbose()) {
           int err = errno;
-          HumanOut() << llvm::formatv("failed to create hard link {0} -> {1}: {2}\n",
+          houts() << llvm::formatv("failed to create hard link {0} -> {1}: {2}\n",
                                       chrooted_path.c_str(), new_path, strerror(err)).str();
         }
 
@@ -858,7 +858,7 @@ int RunTool::DoRun(void) {
         try {
           fs::copy_file(chrooted_path, new_path);
         } catch (...) {
-          HumanOut() << llvm::formatv(
+          houts() << llvm::formatv(
               "failed to copy {0} to {1}\n",
               chrooted_path.c_str(), new_path.c_str()).str();
           return 1;
@@ -977,7 +977,7 @@ int RunTool::DoRun(void) {
           Env(fifo_env);
 
           if (IsVerbose())
-            HumanOut() << stuff_dir << '\n';
+            houts() << stuff_dir << '\n';
 
           SetupEnvironForRun(Env);
 
@@ -1001,7 +1001,7 @@ int RunTool::DoRun(void) {
             //
             if (::fcntl(wfd.get(), F_SETFD, FD_CLOEXEC) < 0) {
               int err = errno;
-              HumanOut() << llvm::formatv(
+              houts() << llvm::formatv(
                   "failed to set pipe write end close-on-exec: {0}\n",
                   strerror(err)).str();
             }
@@ -1033,7 +1033,7 @@ int RunTool::DoRun(void) {
             // execve
             //
             if (IsVerbose())
-              HumanOut() << (__ANSI_CYAN
+              houts() << (__ANSI_CYAN
                              "*** modifying root file system ***" __ANSI_NORMAL_COLOR
                              "\n");
 
@@ -1050,7 +1050,7 @@ int RunTool::DoRun(void) {
               if (::rename(new_path.c_str(), binary.path()) < 0) {
                 int err = errno;
 
-                HumanOut() << llvm::formatv(__ANSI_BOLD_RED
+                houts() << llvm::formatv(__ANSI_BOLD_RED
                     "rename of {0} to {1} failed: {2}\n" __ANSI_NORMAL_COLOR,
                     new_path.c_str(),
                     binary.path_str(),
@@ -1059,7 +1059,7 @@ int RunTool::DoRun(void) {
             }
 
             if (IsVerbose())
-              HumanOut()
+              houts()
                   << (__ANSI_CYAN
                       "*** modified root file system ***" __ANSI_NORMAL_COLOR
                       "\n");
@@ -1073,7 +1073,7 @@ int RunTool::DoRun(void) {
       wfd.close(); /* close-on-exec didn't happen */
 #endif
 
-    HumanOut() << e.what() << '\n';
+    houts() << e.what() << '\n';
     return 1;
   }
 
@@ -1103,11 +1103,11 @@ int RunTool::DoRun(void) {
 
     if (usleep(opts.DangerousSleep1) < 0) { /* wait for the dynamic linker to load the program */
       int err = errno;
-      HumanOut() << llvm::formatv("usleep failed: {0}\n", strerror(err)).str();
+      houts() << llvm::formatv("usleep failed: {0}\n", strerror(err)).str();
     }
 
     if (IsVerbose())
-      HumanOut() << (__ANSI_MAGENTA
+      houts() << (__ANSI_MAGENTA
                      "*** restoring root file system ***" __ANSI_NORMAL_COLOR
                      "\n");
 
@@ -1132,7 +1132,7 @@ int RunTool::DoRun(void) {
 
       if (::rename(sav_path.c_str(), binary.path()) < 0) {
         int err = errno;
-        HumanOut() << llvm::formatv(__ANSI_BOLD_RED "rename of {0} to {1} failed: {2}\n"
+        houts() << llvm::formatv(__ANSI_BOLD_RED "rename of {0} to {1} failed: {2}\n"
                                     __ANSI_NORMAL_COLOR,
                                     sav_path.c_str(),
                                     binary.path_str(),
@@ -1161,7 +1161,7 @@ int RunTool::DoRun(void) {
 
         if (::rename(sav_path.c_str(), binary.path()) < 0) {
           int err = errno;
-          HumanOut() << llvm::formatv(
+          houts() << llvm::formatv(
               "rename of {0} to {1} failed: {2}\n",
               sav_path.c_str(), binary.path_str(), strerror(err)).str();
         }
@@ -1171,7 +1171,7 @@ int RunTool::DoRun(void) {
     FileSystemRestored.store(true);
 
     if (IsVerbose())
-      HumanOut() << (__ANSI_MAGENTA
+      houts() << (__ANSI_MAGENTA
                      "*** restored root file system ***" __ANSI_NORMAL_COLOR
                      "\n");
 
@@ -1192,32 +1192,32 @@ int RunTool::DoRun(void) {
   }
 
   if (IsVeryVerbose())
-    HumanOut() << llvm::formatv("app has exited ({0}).\n", ret_val).str();
+    houts() << llvm::formatv("app has exited ({0}).\n", ret_val).str();
 
   //
   // optionally sleep
   //
   if (unsigned sec = opts.Sleep) {
-    HumanOut() << llvm::formatv("sleeping for {0} seconds...\n", sec).str();
+    houts() << llvm::formatv("sleeping for {0} seconds...\n", sec).str();
     for (unsigned t = 0; t < sec; ++t) {
       sleep(1);
 
 #if 0
       if (InterruptSleep.load()) {
         if (IsVerbose())
-          HumanOut() << "sleep interrupted\n";
+          houts() << "sleep interrupted\n";
         break;
       }
 #endif
 
       if (shared_data.recovered_ch.load(boost::memory_order_relaxed)) {
         if (IsVerbose())
-          HumanOut() << "sleep interrupted by jove-recover\n";
+          houts() << "sleep interrupted by jove-recover\n";
         sleep(std::min<unsigned>(sec - t, 3));
         break;
       }
 
-      HumanOut() << ".";
+      houts() << ".";
     }
   }
 
@@ -1256,12 +1256,12 @@ template <bool LivingDangerously>
 int RunTool::FifoChild(const char *const fifo_path) {
   if (StopFifoChild.load(std::memory_order_relaxed)) {
     if (IsVerbose())
-      HumanOut() << "stopping FifoChild...\n";
+      houts() << "stopping FifoChild...\n";
     return 0;
   }
 
   if (IsVeryVerbose())
-    HumanOut() << llvm::formatv("FifoChild: opening fifo at {0}...\n", fifo_path).str();
+    houts() << llvm::formatv("FifoChild: opening fifo at {0}...\n", fifo_path).str();
 
   int fd = -1;
   int err = 0;
@@ -1271,7 +1271,7 @@ int RunTool::FifoChild(const char *const fifo_path) {
 
     if (StopFifoChild.load(std::memory_order_relaxed)) {
       if (IsVerbose())
-        HumanOut() << "stopping FifoChild...\n";
+        houts() << "stopping FifoChild...\n";
       return 0;
     }
   } while (fd < 0 && err == EINTR);
@@ -1283,14 +1283,14 @@ int RunTool::FifoChild(const char *const fifo_path) {
         "\" (" + strerror(err) + ')');
 
   if (IsVeryVerbose())
-    HumanOut() << "FifoChild: fifo opened.\n";
+    houts() << "FifoChild: fifo opened.\n";
 
   for (;;) {
     char ch;
 
     {
       if (IsVeryVerbose())
-        HumanOut() << "FifoChild: reading from fifo...\n";
+        houts() << "FifoChild: reading from fifo...\n";
 
       ssize_t ret = ::read(recover_fd.get(), &ch, 1);
       if (ret != 1) {
@@ -1299,13 +1299,13 @@ int RunTool::FifoChild(const char *const fifo_path) {
 
           if (StopFifoChild.load(std::memory_order_relaxed)) {
             if (IsVerbose())
-              HumanOut() << "stopping FifoChild...\n";
+              houts() << "stopping FifoChild...\n";
             return 0;
           }
 
           if (err == EINTR) {
             if (IsVeryVerbose())
-              HumanOut() << "FifoChild: read interrupted\n";
+              houts() << "FifoChild: read interrupted\n";
             continue;
           }
 
@@ -1319,7 +1319,7 @@ int RunTool::FifoChild(const char *const fifo_path) {
     }
 
     if (IsVeryVerbose())
-      HumanOut() << llvm::formatv("FifoChild: got '{0}'\n", ch).str();
+      houts() << llvm::formatv("FifoChild: got '{0}'\n", ch).str();
 
     {
       static bool FirstTime = true;
@@ -1376,7 +1376,7 @@ int RunTool::FifoChild(const char *const fifo_path) {
         }
 
         if (IsVerbose())
-          HumanOut() << llvm::formatv("RecoverDynamicTarget({0}, {1}, {2}, {3})\n",
+          houts() << llvm::formatv("RecoverDynamicTarget({0}, {1}, {2}, {3})\n",
                                       Caller.BIdx,
                                       Caller.BBIdx,
                                       Callee.BIdx,
@@ -1409,7 +1409,7 @@ int RunTool::FifoChild(const char *const fifo_path) {
         }
 
         if (IsVerbose())
-          HumanOut() << llvm::formatv("RecoverBasicBlock({0}, {1}, {2})\n",
+          houts() << llvm::formatv("RecoverBasicBlock({0}, {1}, {2})\n",
                                       IndBr.BIdx,
                                       IndBr.BBIdx,
                                       taddr2str(Addr, false)).str();
@@ -1446,7 +1446,7 @@ int RunTool::FifoChild(const char *const fifo_path) {
         }
 
         if (IsVerbose())
-          HumanOut() << llvm::formatv(
+          houts() << llvm::formatv(
               "RecoverFunctionAtAddress({0}, {1}, {2}, {3})\n",
               IndCall.BIdx,
               IndCall.BBIdx,
@@ -1486,7 +1486,7 @@ int RunTool::FifoChild(const char *const fifo_path) {
         }
 
         if (IsVerbose())
-          HumanOut() << llvm::formatv(
+          houts() << llvm::formatv(
               "RecoverFunctionAtOffset({0}, {1}, {2}, {3})\n",
               IndCall.BIdx,
               IndCall.BBIdx,
@@ -1515,7 +1515,7 @@ int RunTool::FifoChild(const char *const fifo_path) {
         }
 
         if (IsVerbose())
-          HumanOut() << llvm::formatv("RecoverABI({0}, {1})\n",
+          houts() << llvm::formatv("RecoverABI({0}, {1})\n",
                                       NewABI.BIdx,
                                       NewABI.FIdx).str();
         ___recovering___();
@@ -1538,7 +1538,7 @@ int RunTool::FifoChild(const char *const fifo_path) {
         }
 
         if (IsVerbose())
-          HumanOut() << llvm::formatv("Returns({0}, {1})\n",
+          houts() << llvm::formatv("Returns({0}, {1})\n",
                                       Call.BIdx,
                                       Call.BBIdx).str();
 
@@ -1562,7 +1562,7 @@ int RunTool::FifoChild(const char *const fifo_path) {
         }
 
         if (IsVerbose())
-          HumanOut() << llvm::formatv("RecoverForeignBinary(\"{0}\")\n", Path).str();
+          houts() << llvm::formatv("RecoverForeignBinary(\"{0}\")\n", Path).str();
 
         ___recovering___();
         return Recovery->RecoverForeignBinary(Path.c_str());
@@ -1583,10 +1583,10 @@ int RunTool::FifoChild(const char *const fifo_path) {
       // an empty message here means: recover ran, but found nothing new.
       //
       if (!message.empty()) {
-        HumanOut() << message << '\n';
+        houts() << message << '\n';
       }
     } catch (const std::exception &e) {
-      HumanOut() << llvm::formatv(
+      houts() << llvm::formatv(
           __ANSI_RED "failed to recover: {0}" __ANSI_NORMAL_COLOR "\n",
           e.what()).str();
       break;

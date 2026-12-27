@@ -2,6 +2,7 @@
 #include "term.h"
 #include "ansi.h"
 #include "ptrace.h"
+#include "tool.h"
 
 #include <boost/format.hpp>
 #include <boost/archive/archive_exception.hpp>
@@ -98,6 +99,8 @@ bool handle_exceptions(std::function<void(void)> f, std::string &msg) {
       % x.what()
       % (st ? __ANSI_NORMAL_COLOR : "")
       % boost::stacktrace::to_string(trace)).str();
+  } catch (const jove::end_of_tool_exception &) {
+    throw;
   } catch (...) {
     auto trace = boost::stacktrace::stacktrace::from_current_exception();
 

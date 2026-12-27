@@ -86,7 +86,7 @@ int TCGDumpTool::Run(void) {
   }
 
   if (!fs::exists(opts.Binary)) {
-    HumanOut() << llvm::formatv("given binary {0} does not exist\n", opts.Binary).str();
+    houts() << llvm::formatv("given binary {0} does not exist\n", opts.Binary).str();
     return 1;
   }
 
@@ -174,7 +174,7 @@ int TCGDumpTool::Run(void) {
       elf::loadDynamicTable(O, DynamicTable);
 
       if (!DynamicTable.Addr) {
-        HumanOut() << "no dynamic table for given binary\n";
+        houts() << "no dynamic table for given binary\n";
         return;
       }
 
@@ -203,13 +203,13 @@ int TCGDumpTool::Run(void) {
 
               uintptr_t Addr = Sym.st_value;
 
-              HumanOut() << (fmt("//\n"
+              houts() << (fmt("//\n"
                                  "// %s\n"
                                  "//\n") % (*ExpectedSymName).data()).str();
               linear_scan_disassemble(Addr, Addr + Sym.st_size);
             });
       } else {
-        HumanOut() << "no dynamic symbols for given binary\n";
+        houts() << "no dynamic symbols for given binary\n";
         return;
       }
     });
@@ -238,7 +238,7 @@ int TCGDumpTool::Run(void) {
                       iserr = llvm::errorToBool(Exp.getSymbolName(Name));
                       assert(!iserr);
 
-                      HumanOut() << (fmt("//\n"
+                      houts() << (fmt("//\n"
                                          "// %s\n"
                                          "//\n") % Name.data()).str();
 

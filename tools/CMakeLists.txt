@@ -68,6 +68,7 @@ set(JOVE_TOOL_FLAGS
   "-Werror=return-stack-address"
   "-Werror=return-type"
   "-Werror=gnu-empty-struct"
+  "-Wno-invalid-offsetof"
   "-Wno-deprecated-declarations"
   "-Wno-bit-int-extension"
   "-Wno-bitwise-instead-of-logical"
@@ -144,6 +145,7 @@ set(JOVE_SOURCES
     ../core/cpu.cpp
     ../core/crash.cpp
     ../core/crypto.cpp
+    ../core/cstd_output.cpp
     ../core/disas.cpp
     ../core/elf.cpp
     ../core/emulate.cpp
@@ -230,10 +232,99 @@ set(JOVE_SOURCES
     tcgdump.cpp
 )
 
+find_program(BPFTOOL NAMES bpftool REQUIRED)
+
+find_package(PkgConfig REQUIRED)
+pkg_check_modules(LIBBPF REQUIRED IMPORTED_TARGET libbpf)
+
+set(VMLINUX_BTF /sys/kernel/btf/vmlinux
+    CACHE FILEPATH "Kernel BTF information")
+
+set(VMLINUX_HEADER ${CMAKE_CURRENT_BINARY_DIR}/vmlinux.h)
+
+if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(aarch64|arm64)$")
+    set(BPF_ARCH arm64)
+elseif(CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|amd64|i.86)$")
+    set(BPF_ARCH x86)
+elseif(CMAKE_SYSTEM_PROCESSOR MATCHES "^mips")
+    set(BPF_ARCH mips)
+elseif(CMAKE_SYSTEM_PROCESSOR MATCHES "^riscv")
+    set(BPF_ARCH riscv)
+else()
+    message(FATAL_ERROR
+        "Unsupported BPF host architecture: ${CMAKE_SYSTEM_PROCESSOR}")
+endif()
+
+add_custom_command(
+    OUTPUT ${VMLINUX_HEADER}
+    COMMAND ${BPFTOOL} btf dump
+        file ${VMLINUX_BTF}
+        format c > ${VMLINUX_HEADER}
+    DEPENDS ${VMLINUX_BTF}
+    VERBATIM
+)
+
+function(add_bpf_program NAME SOURCE)
+    set(OBJECT ${CMAKE_CURRENT_BINARY_DIR}/${NAME}.o)
+    set(DEPFILE ${OBJECT}.d)
+
+    add_custom_command(
+        OUTPUT ${OBJECT}
+        COMMAND clang++
+            -target bpf
+            -DTARGET_AARCH64
+            -D__TARGET_ARCH_${BPF_ARCH}
+            -O2
+            -std=gnu++20
+            -g
+            -Weverything
+            -fno-exceptions
+            -I${CMAKE_CURRENT_BINARY_DIR}
+            -I${CMAKE_CURRENT_SOURCE_DIR}
+            -I${JOVE_SRC_DIR}/include
+            -I${JOVE_SRC_DIR}/core
+            -I${JOVE_SRC_DIR}/core/arch/aarch64
+            -I${JOVE_SRC_DIR}/lib/arch/aarch64
+            -I${JOVE_SRC_DIR}/bin/aarch64
+            -I${JOVE_SRC_DIR}/bin
+            ${LIBBPF_CFLAGS}
+            -MMD
+            -MF ${DEPFILE}
+            -MT ${OBJECT}
+            -c ${SOURCE}
+            -o ${OBJECT}
+        DEPENDS
+            ${SOURCE}
+            ${VMLINUX_HEADER}
+        DEPFILE ${DEPFILE}
+        COMMENT "Compiling BPF program ${NAME}"
+        VERBATIM
+    )
+
+    add_custom_target(${NAME} ALL DEPENDS ${OBJECT})
+
+    set(${NAME}_BPF_OBJECT ${OBJECT} PARENT_SCOPE)
+endfunction()
+
+add_bpf_program(jove_bpf ${CMAKE_CURRENT_SOURCE_DIR}/../core/emulate.bpf.cpp)
+
+set(BPF_SKEL ${CMAKE_CURRENT_BINARY_DIR}/jove.skel.h)
+
+add_custom_target(jove_bpf_skeleton DEPENDS ${BPF_SKEL})
+
+add_custom_command(
+    OUTPUT ${BPF_SKEL}
+    COMMAND ${BPFTOOL} gen skeleton ${jove_bpf_BPF_OBJECT} > ${BPF_SKEL}
+    DEPENDS ${jove_bpf_BPF_OBJECT}
+    VERBATIM
+)
+
 function(tool_for_arch arch arch_extra_cflags qemu_build_dir)
   string(TOUPPER "${arch}" uc_arch)
 
   add_llvm_executable(jove-${arch} ${JOVE_SOURCES})
+  add_dependencies(jove-${arch} jove_bpf)
+  add_dependencies(jove-${arch} jove_bpf_skeleton)
 
   target_link_libraries(jove-${arch} PRIVATE ${llvm_libs})
 
@@ -262,6 +353,8 @@ function(tool_for_arch arch arch_extra_cflags qemu_build_dir)
     dl
     backtrace
     ffi
+    bpf
+    elf
   )
 
   #
@@ -339,6 +432,7 @@ function(tool_for_arch arch arch_extra_cflags qemu_build_dir)
     ${JOVE_SRC_DIR}/lib/arch/${arch}
     ${JOVE_SRC_DIR}/bin/${arch}
     ${JOVE_SRC_DIR}/bin
+    ${CMAKE_CURRENT_BINARY_DIR}
   )
 
   target_compile_options(jove-${arch} PRIVATE

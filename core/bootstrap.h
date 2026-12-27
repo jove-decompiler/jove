@@ -6,11 +6,18 @@
 #include "tcg.h"
 #include "kernel.h"
 #include "procmap_query.h"
+#include "emulate.h"
+#include "linkmap.h"
+#include "align.h"
 
 #include <llvm/DebugInfo/DWARF/DWARFContext.h>
 #include <llvm/DebugInfo/DWARF/DWARFCompileUnit.h>
 
 #include <boost/container/flat_set.hpp>
+#include <boost/interprocess/anonymous_shared_memory.hpp>
+#include <boost/interprocess/managed_external_buffer.hpp>
+
+struct ring_buffer;
 
 namespace llvm {
 class MCInst;
@@ -75,14 +82,15 @@ enum PTraceStop {
   SyscallExit
 };
 
-struct BootstrapTool : public JVTool<ToolKind::Standard> {
+struct BootstrapTool : public JVTool<ToolKind::Dual> {
   struct Cmdline {
     cl::opt<std::string> Prog;
     cl::list<std::string> Args;
     cl::list<std::string> Envs;
     cl::opt<bool> Quiet;
     cl::alias QuietAlias;
-    cl::opt<std::string> HumanOutput;
+    cl::opt<bool> BpfBreakpoints;
+    cl::alias BpfBreakpointsAlias;
     cl::opt<bool> RtldDbgBrk;
     cl::opt<bool> PrintPtraceEvents;
     cl::alias PrintPtraceEventsAlias;
@@ -128,12 +136,15 @@ struct BootstrapTool : public JVTool<ToolKind::Standard> {
           QuietAlias("q", cl::desc("Alias for -quiet."), cl::aliasopt(Quiet),
                      cl::cat(JoveCategory)),
 
-          HumanOutput("human-output",
-                      cl::desc("Print messages to the given file path"),
-                      cl::cat(JoveCategory)),
-
           RtldDbgBrk("rtld-dbg-brk", cl::desc("look for r_debug::r_brk"),
                      cl::cat(JoveCategory)),
+
+          BpfBreakpoints("bpf-breakpoints", cl::desc("look for r_debug::r_brk"),
+                         cl::cat(JoveCategory)),
+
+          BpfBreakpointsAlias("bpfbrk", cl::desc("Alias for -bpf-breakpoints."),
+                              cl::aliasopt(BpfBreakpoints),
+                              cl::cat(JoveCategory)),
 
           PrintPtraceEvents("events",
                             cl::desc("Print PTRACE events when they occur"),
@@ -220,10 +231,8 @@ struct BootstrapTool : public JVTool<ToolKind::Standard> {
                                cl::cat(JoveCategory)),
 
           EffectiveDebugInfo("effective-debug-info",
-                             cl::init(true),
                              cl::desc("Trap direct calls"),
-                             cl::cat(JoveCategory))
-          {}
+                             cl::cat(JoveCategory)) {}
   } opts;
 
   template <typename Key, typename Value>
@@ -239,16 +248,57 @@ struct BootstrapTool : public JVTool<ToolKind::Standard> {
     bool Loaded = false;
   };
 
-  struct binary_state_t {
-    bool Skip = false;
-
+  struct common_binary_state_t {
     BootstrapTool &tool;
 
+    B::cached::type<section_extra_t> cb;
     taddr_t LoadAddr = std::numeric_limits<taddr_t>::max();
     std::atomic<unsigned> NumSectionsLoaded = 0;
 
     B::addr_pair bounds;
-    B::cached::type<section_extra_t> cb;
+
+    const B::unique_ptr &Bin(void) const { return this->cb.first; }
+    B::unique_ptr &Bin(void) { return cb.first; }
+
+    const B::sections_t<section_extra_t> &sections(void) const { return cb.second; }
+    B::sections_t<section_extra_t> &sections(void) { return cb.second; }
+
+    common_binary_state_t(const auto &b, BootstrapTool &tool) : tool(tool) {
+      cb.first = B::Create(b.data());
+      B::_coff(cb.first.get(), [&](COFFO &O) { coff::sections(O, cb.second.svec); });
+      B::_elf(cb.first.get(),  [&](ELFO &O)  { elf::segments(O, cb.second.svec); });
+      B::cached::from_svec(cb.second, cb.second.svec);
+
+      bounds = B::cached::bounds_of_binary(cb);
+    }
+
+    bool HasLoadAddr(void) const {
+      return this->LoadAddr != std::numeric_limits<taddr_t>::max();
+    }
+    bool Loaded(void) const {
+      return this->HasLoadAddr() &&
+             this->NumSectionsLoaded.load(std::memory_order_relaxed) == this->sections().amap.size();
+    }
+
+    void ResetLoadAddr(void) {
+      this->LoadAddr = std::numeric_limits<taddr_t>::max();
+    }
+    void Reset(void) {
+      this->ResetLoadAddr();
+      this->NumSectionsLoaded.store(0, std::memory_order_relaxed);
+      for (auto &section : this->sections().svec)
+        section.extra.Loaded = false;
+    }
+  };
+
+  struct consumer_binary_state_t : public common_binary_state_t {
+    consumer_binary_state_t(const auto &b, BootstrapTool &tool)
+        : common_binary_state_t(b, tool) {}
+  };
+
+  struct binary_state_t : public common_binary_state_t {
+    bool Skip = false;
+
     struct {
       elf::DynRegionInfo DynamicTable;
       llvm::StringRef DynamicStringTable;
@@ -262,43 +312,18 @@ struct BootstrapTool : public JVTool<ToolKind::Standard> {
       elf::DynRegionInfo DynPLTRelRegion;
 
       std::unique_ptr<llvm::DWARFContext> upDwarfCtx;
+
+      std::optional<std::string> MaybeSOName;
     } _elf;
 
-    const B::unique_ptr &Bin(void) const { return cb.first; }
-    B::unique_ptr &Bin(void) { return cb.first; }
-
-    const B::sections_t<section_extra_t> &sections(void) const { return cb.second; }
-    B::sections_t<section_extra_t> &sections(void) { return cb.second; }
-
-    void Reset(void) {
-      this->LoadAddr = std::numeric_limits<taddr_t>::max();
-      this->NumSectionsLoaded.store(0, std::memory_order_relaxed);
-      for (auto &section : this->sections().svec)
-        section.extra.Loaded = false;
-    }
-
-    bool HasLoadAddr(void) const {
-      return this->LoadAddr != std::numeric_limits<taddr_t>::max();
-    }
-
-    bool Loaded(void) const {
-      return this->HasLoadAddr() &&
-             this->NumSectionsLoaded.load(std::memory_order_relaxed) == this->sections().amap.size();
-    }
-
-    binary_state_t(const binary_t &b, BootstrapTool &tool) : tool(tool) {
+    binary_state_t(const binary_t &b, BootstrapTool &tool)
+        : common_binary_state_t(b, tool) {
       //
       // for the purposes of mapping addresses to file offsets, the segments
       // provide a quicker determination (but ignoring the sections can lead to
       // less-meaningful resolution of debug information).
       //
       const bool segments = true; /* FIXME */
-
-      cb.first = B::Create(b.data());
-      B::_coff(cb.first.get(), [&](COFFO &O) { coff::sections(O, cb.second.svec); });
-      B::_elf(cb.first.get(),  [&](ELFO &O)  { elf::segments(O, cb.second.svec); });
-      B::cached::from_svec(cb.second, cb.second.svec);
-      bounds = B::cached::bounds_of_binary(cb);
 
       B::_elf(Bin().get(), [&](ELFO &Obj) {
       elf::loadDynamicTable(Obj, _elf.DynamicTable);
@@ -329,6 +354,7 @@ struct BootstrapTool : public JVTool<ToolKind::Standard> {
 #if 0
         DwarfCtx.setParseCUTUIndexManually(true);
 #endif
+      _elf.MaybeSOName = elf::soname(Obj);
       });
     }
   };
@@ -535,8 +561,17 @@ struct BootstrapTool : public JVTool<ToolKind::Standard> {
     };
   };
 
+  const jv_base_t<false, IsToolMinSize> &initial_jv0;
+
+  jv_state_t<consumer_binary_state_t, void, basic_block_state_t, false, IsToolMinSize,
+             StateOpt::LazyInitialization,
+             DefaultLvl1StateOpts,
+             StateOpt::LazyInitialization>
+      initial_state;
+
   jv_state_t<binary_state_t, void, basic_block_state_t, IsToolMT, IsToolMinSize,
              StateOpt::LazyInitialization | StateOpt::SubjectToChange,
+             DefaultLvl1StateOpts,
              StateOpt::LazyInitialization | StateOpt::SubjectToChange | StateOpt::Spin>
       state;
 
@@ -545,14 +580,18 @@ struct BootstrapTool : public JVTool<ToolKind::Standard> {
   const bool IsCOFF;
   const bool has_ProcMapQuery;
 
-  unordered_set<pid_t> forked;
-  unordered_map<pid_t, taddr_t> interrupted;
+  std::string exe_path_;
+  const char *exe_path;
+  binary_index_t exe_BIdx = invalid_binary_index;
+
+  unordered_map<pid_t, pid_t> forked;
+  unordered_map<pid_t, std::pair<taddr_t, bool>> interrupted;
 
 #if 0
   unordered_set<pid_t> ignore_sigchld;
   unordered_set<pid_t> ignore_sigstop;
-#endif
   unordered_set<pid_t> exited;
+#endif
 
   std::unique_ptr<ptrace_emulator_t> emulator;
 
@@ -561,12 +600,13 @@ struct BootstrapTool : public JVTool<ToolKind::Standard> {
   std::unique_ptr<symbolizer_t> symbolizer;
   std::unique_ptr<explorer_t<IsToolMT, IsToolMinSize>> E;
 
-  std::vector<struct proc_map_t> cached_proc_maps;
-
   typedef boost::container::flat_map<addr_intvl, unsigned, addr_intvl_cmp>
       pmm_t;
 
-  pmm_t pmm;
+  struct SafeProcMapsMap_t : public ip_base_rw_accessible_nospin<IsToolMT> {
+    std::vector<struct proc_map_t> Cached;
+    pmm_t Map;
+  } SafeProcMaps;
 
   unordered_set<binary_index_t> Loaded;
   bool AllLoaded(void) const { return Loaded.size() == jv.Binaries.size(); }
@@ -589,7 +629,7 @@ struct BootstrapTool : public JVTool<ToolKind::Standard> {
     | PTRACE_O_TRACECLONE
   ;
 
-  pid_t _child = 0; /* XXX */
+  std::atomic<pid_t> _child = 0; /* XXX */
 
   struct {
 #if 0
@@ -611,18 +651,22 @@ struct BootstrapTool : public JVTool<ToolKind::Standard> {
   struct {
     bool Found = false;
 
-    taddr_t ptr = 0;
-    taddr_t brk = 0;
+    taddr_t va = 0;
+    taddr_t brk_pc = 0;
+    int last_state = -1;
 
     void Reset(void) {
       Found = false;
 
-      ptr = 0;
-      brk = 0;
+      va = 0;
+      brk_pc = 0;
+      last_state = -1;
     }
   } _r_debug;
 
   unordered_map<pid_t, child_syscall_state_t> children_syscall_state_map;
+
+  boost::unordered::unordered_flat_map<std::string_view, binary_index_t> soname_map;
 
   bool ShowMeN = false;
   bool ShowMeA = false;
@@ -633,11 +677,33 @@ struct BootstrapTool : public JVTool<ToolKind::Standard> {
     boost::dynamic_bitset<unsigned long> x;
   } SafeDoNotShow;
 
+  scoped_fd bpf_ringbuffer_fd;
+
+  struct {
+    std::atomic<unsigned> Signaled = 0u;
+    std::atomic_flag Exited = ATOMIC_FLAG_INIT;
+    std::atomic<unsigned long> To = 0u;
+    scoped_fd fd; /* communicate with producer */
+  } _consumer;
+
+  struct {
+    pid_t consumer_pid = 0;
+    scoped_fd consumer_pidfd;
+    scoped_fd fd; /* communicate with consumer */
+  } _producer;
+
+  struct shared_t {
+    std::atomic<unsigned long> SignaledPosition = std::numeric_limits<unsigned long>::max();
+  };
+
+  std::unique_ptr<boost::interprocess::mapped_region> up_shared_mem;
+  std::unique_ptr<boost::interprocess::managed_external_buffer> up_shared_buff;
+  shared_t *pshared = nullptr;
+
+  static constexpr unsigned shared_region_size = align_up<unsigned>(sizeof(shared_t), JOVE_PAGE_SIZE);
+
   binary_index_t found_binary(const binary_t &,
-                              binary_state_t &,
-                              const taddr_t the_file_offset,
-                              const taddr_t the_pc,
-                              const taddr_t the_vma_start);
+                              binary_state_t &);
 
   void on_new_binary(binary_t &b) {
     const binary_index_t BIdx = index_of_binary(b, jv);
@@ -647,7 +713,7 @@ struct BootstrapTool : public JVTool<ToolKind::Standard> {
     b.IsDynamicallyLoaded = true;
 
     if (IsVerbose())
-      HumanOut() << llvm::formatv("added {0}\n", b.Name.c_str()).str();
+      houts() << llvm::formatv("added {0}\n", b.Name.c_str()).str();
   }
 
   void Reset(void);
@@ -655,13 +721,20 @@ struct BootstrapTool : public JVTool<ToolKind::Standard> {
 public:
   BootstrapTool()
       : opts(JoveCategory),
+        initial_jv0(*initial_jv_file.construct<jv_base_t<false, IsToolMinSize>>("JV_tmp")(std::move(initial_jv), initial_jv_file)),
         state(jv, this),
+        initial_state(initial_jv0, this),
         IsCOFF(B::is_coff(state.for_binary<BootstrapTool>(jv.Binaries.at(0)).Bin().get())),
-        has_ProcMapQuery(kernel::has_ProcMapQuery()) {}
+        has_ProcMapQuery(kernel::has_ProcMapQuery()),
+        exe_path(jv.Binaries.at(0).Name.c_str()),
+        exe_BIdx(0)
+  {}
 
   ~BootstrapTool();
 
   int Run(void) override;
+
+  const uint8_t *TheTargetBrkpt(void) const;
 
   int TracerLoop(pid_t child);
 
@@ -681,8 +754,8 @@ public:
   // breakpoints aren't placed until on_binary_loaded()
 
   template <bool ValidatePath>
-  binary_index_t BinaryFromPath(pid_t, const char *path);
-  binary_index_t BinaryFromData(pid_t, std::string_view data,
+  binary_index_t BinaryFromPath(const char *path);
+  binary_index_t BinaryFromData(std::string_view data,
                                 const char *name = nullptr);
 
   void on_new_basic_block(binary_t &, bbprop_t &, basic_block_index_t);
@@ -693,7 +766,7 @@ public:
 
   void place_breakpoint_at_return(pid_t child, taddr_t pc, return_t &Ret);
 
-  void on_section_loaded(pid_t, const binary_t &, auto &section);
+  void on_section_loaded(auto &section);
   void on_binary_loaded(pid_t, const binary_t &);
 
   void on_dynamic_linker_loaded(pid_t, const binary_index_t);
@@ -703,13 +776,91 @@ public:
 
   // returns true if notrap_exception would be raised
   bool on_breakpoint(pid_t, ptrace::target_tracee_state_t &);
-  void on_return(pid_t child,
-                 binary_index_t RetBIdx,
+  void on_return(binary_index_t RetBIdx,
                  taddr_t AddrOfRet,
                  taddr_t RetAddr);
 
-  void rendezvous_with_dynamic_linker(pid_t);
+  bool rendezvous_with_dynamic_linker(void);
   void scan_rtld_link_map(pid_t);
+  void dump_link_map();
+
+  std::string read_c_str(pid_t child, taddr_t addr) {
+    std::string res;
+    for (;;) {
+      char ch;
+      peek(addr++, (uint8_t *)&ch, 1);
+      if (ch == '\0')
+        break;
+      res.push_back(ch);
+    }
+    return res;
+  }
+
+  template <class Proc>
+  void while_each_link_entry(struct r_debug &rdbg, Proc proc) {
+#if 0
+    if (IsVerbose()) {
+      WARN_ON(rdbg.r_state != r_debug::RT_CONSISTENT &&
+              rdbg.r_state != r_debug::RT_ADD &&
+              rdbg.r_state != r_debug::RT_DELETE);
+    }
+#endif
+
+    if (opts.PrintLinkMap)
+      msg(llvm::formatv("[r_debug] r_version = {0}\n"
+                        "          r_map     = {1}\n"
+                        "          r_brk     = {2}\n"
+                        "          r_state   = {3}\n"
+                        "          r_ldbase  = {4}\n",
+                        (void *)rdbg.r_version,
+                        (void *)rdbg.r_map,
+                        (void *)rdbg.r_brk,
+                        (void *)rdbg.r_state,
+                        (void *)rdbg.r_ldbase).str());
+
+    if (!rdbg.r_map)
+      return;
+
+    const unsigned SavedNumBinaries = jv.NumBinaries();
+
+    taddr_t lmp = rdbg.r_map;
+    do {
+      struct link_map lm;
+
+      if (catch_exception([&] { peek(lmp, (uint8_t *)&lm, sizeof(lm)); }))
+        return;
+
+      const char *c_str = nullptr;
+      std::string s;
+      try {
+        s = this->read_c_str(_child, lm.l_name);
+        if (s.empty())
+          c_str = this->exe_path; /* FIXME (glibc) */
+        else
+          c_str = s.c_str();
+      } catch (...) {
+        assert(!c_str);
+      }
+
+      if (opts.PrintLinkMap)
+        msg(llvm::formatv("[link_map] l_addr = {0}\n"
+                          "           l_name =\"{1}\" ({2})\n"
+                          "           l_prev = {3}\n"
+                          "           l_next = {4}\n"
+                          "           l_ld   = {5}\n",
+                          taddr2str(lm.l_addr),
+                          c_str,
+                          taddr2str(lm.l_name),
+                          taddr2str(lm.l_prev),
+                          taddr2str(lm.l_next),
+                          taddr2str(lm.l_ld)).str());
+
+      if (!proc(c_str, lm.l_addr))
+        return;
+
+      lmp = lm.l_next;
+    } while (lmp && lmp != rdbg.r_map);
+  }
 
   bool UpdateVM(pid_t, std::string *pmaps = nullptr);
   void ScanAddressSpace(pid_t child, bool VMUpdate = true);
@@ -724,23 +875,28 @@ public:
   taddr_t pc_of_va(taddr_t addr, const binary_t &);
   taddr_t va_of_pc(taddr_t pc, const binary_t &);
 
-  binary_index_t binary_at_program_counter(pid_t, taddr_t valid_pc);
+  binary_index_t binary_at_program_counter(taddr_t pc);
   block_t
-  block_at_program_counter(pid_t, taddr_t valid_pc);
+  block_at_program_counter(taddr_t valid_pc);
   std::pair<binary_index_t, function_index_t>
-  function_at_program_counter(pid_t, taddr_t valid_pc);
+  function_at_program_counter(taddr_t valid_pc);
 
   std::pair<binary_index_t, basic_block_index_t>
-  existing_block_at_program_counter(pid_t child, taddr_t pc);
+  existing_block_at_program_counter(taddr_t pc);
 
+  template <bool Enhanced = false>
   std::string description_of_program_counter(taddr_t,
                                              bool ForceVerbose = false,
-                                             bool DoNotSymbolize = false);
+                                             bool DoNotSymbolize = false,
+                                             taddr_t representative_addr = invalid_taddr);
 
   std::string enhanced_description_of_program_counter(taddr_t pc,
-                                                      taddr_t representative_pc,
+                                                      taddr_t representative_addr,
                                                       bool ForceVerbose = false,
-                                                      bool DoNotSymbolize = false);
+                                                      bool DoNotSymbolize = false) {
+    return this->description_of_program_counter<true>(
+        pc, ForceVerbose, DoNotSymbolize, representative_addr);
+  }
   std::string StringOfMCInst(llvm::MCInst &);
 
   bool ShouldTrapTerminator(TERMINATOR TermType) {
@@ -794,6 +950,35 @@ public:
 #endif
   }
 
-  void fork(pid_t tracee);
+  template <bool Consumer>
+  bool on_control_flow(taddr_t src,
+                       taddr_t dst,
+                       trapped_t::essential_t *ptr_to_the_essential = nullptr);
+
+  void fork(pid_t tracee_parent, pid_t tracee_child);
+
+  void CreateRingbufferAndConsumer(void);
+
+  struct ring_buffer *prb = nullptr;
+  struct ring_buffer &create_ringbuffer(void);
+  void consume_ringbuffer(struct ring_buffer &);
+  void synchronize_ring_buffer(void);
+
+  struct ConsumerArg_t {
+    BootstrapTool *ptool;
+    pid_t pid;
+    std::unique_ptr<explorer_t<IsToolMT, IsToolMinSize>> explorer;
+
+    ConsumerArg_t(BootstrapTool *ptool, pid_t);
+  };
+
+  __attribute__((packed)) struct ConsumerLoaded_t {
+    uint32_t BIdx;
+    taddr_t LoadAddr;
+
+    ConsumerLoaded_t() = default;
+    ConsumerLoaded_t(uint32_t BIdx, taddr_t LoadAddr)
+        : BIdx(BIdx), LoadAddr(LoadAddr) {}
+  };
 };
 }

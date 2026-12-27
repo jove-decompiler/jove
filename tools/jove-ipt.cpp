@@ -682,12 +682,12 @@ int IPTTool::Analyze(void) {
   perf::sideband_parser sb_parser(ptdump_args);
   if (opts.GatherBins) {
     if (IsVeryVerbose())
-      HumanOut() << "gathering binaries...\n";
+      houts() << "gathering binaries...\n";
 
     gather_binaries(Explorer, sb, sb_parser);
 
     if (IsVeryVerbose())
-      HumanOut() << "gathered binaries.\n";
+      houts() << "gathered binaries.\n";
 
 #if 0
     if (opts.Objdump)
@@ -709,7 +709,7 @@ int IPTTool::Analyze(void) {
       return 0;
   }
 
-  //HumanOut() << "cap=" << jv.hash_to_binary.bucket_count() << '\n';
+  //houts() << "cap=" << jv.hash_to_binary.bucket_count() << '\n';
 
   std::vector<std::pair<unsigned, std::string>> aux_filenames;
   gather_perf_data_aux_files(aux_filenames);
@@ -1017,7 +1017,7 @@ void IPTTool::gather_binaries(explorer_t<IsToolMT, IsToolMinSize> &explorer,
             explorer, jv_file, filename,
             [&](binary_t &b) -> void {
               if (IsVerbose())
-                HumanOut() << llvm::formatv("gathered \"{0}\"\n", filename);
+                houts() << llvm::formatv("gathered \"{0}\"\n", filename);
             },
             Options);
       });

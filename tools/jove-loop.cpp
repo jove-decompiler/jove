@@ -399,7 +399,7 @@ int LoopTool::Run(void) {
   int rc;
 
   if (!opts.Silent && !opts.HumanOutput.empty())
-    HumanOutToFile(opts.HumanOutput);
+    OutputForHumansToFile(opts.HumanOutput.c_str());
 
   fs::create_directories(jove_dir());
 
@@ -410,7 +410,7 @@ int LoopTool::Run(void) {
       (WillChroot || LivingDangerously || opts.RunAsRoot) && ::getuid() != 0;
 
   if (!opts.Connect.empty() && opts.Connect.find(':') == std::string::npos) {
-    HumanOut() << "usage: --connect IPADDRESS:PORT\n";
+    houts() << "usage: --connect IPADDRESS:PORT\n";
     return 1;
   }
 
@@ -421,7 +421,7 @@ int LoopTool::Run(void) {
   if (!fs::exists(sysroot)) {
     fs::create_directory(sysroot);
   } else if (!fs::is_directory(sysroot)) {
-    HumanOut() << llvm::formatv("sysroot {0} is not directory\n", sysroot).str();
+    houts() << llvm::formatv("sysroot {0} is not directory\n", sysroot).str();
     return 1;
   }
 
@@ -540,7 +540,7 @@ int LoopTool::Run(void) {
       chrooted_path /= jv.Binaries.at(0).path_str();
 
       if (!fs::exists(chrooted_path)) {
-        HumanOut() << llvm::formatv(
+        houts() << llvm::formatv(
             "{0} does not exist; recompiling...\n", chrooted_path.c_str()).str();
         goto skip_run;
       }
@@ -741,7 +741,7 @@ skip_run:
       scoped_fd remote_fd(::socket(AF_INET, SOCK_STREAM, 0));
       if (!remote_fd) {
         int err = errno;
-        HumanOut() << llvm::formatv("socket failed: {0}\n", strerror(err)).str();
+        houts() << llvm::formatv("socket failed: {0}\n", strerror(err)).str();
         return 1;
       }
 
@@ -753,7 +753,7 @@ skip_run:
         assert(colon_idx != std::string::npos);
         std::string port_s = opts.Connect.substr(colon_idx + 1, std::string::npos);
         if (IsVerbose())
-          HumanOut() << llvm::formatv("parsed port as {0}\n", port_s).str();
+          houts() << llvm::formatv("parsed port as {0}\n", port_s).str();
         port = atoi(port_s.c_str());
 
         addr_str = opts.Connect.substr(0, colon_idx);
@@ -767,14 +767,14 @@ skip_run:
 
       int connect_ret;
       if (IsVerbose())
-        HumanOut() << llvm::formatv("connecting to remote {0}...\n", opts.Connect).str();
+        houts() << llvm::formatv("connecting to remote {0}...\n", opts.Connect).str();
       connect_ret =
           sys::retry_eintr(::connect, remote_fd.get(),
                            reinterpret_cast<struct sockaddr *>(&server_addr),
                            sizeof(sockaddr_in));
       if (connect_ret < 0 && errno != EINPROGRESS) {
         int err = errno;
-        HumanOut() << llvm::formatv("connect failed: {0}\n", strerror(err)).str();
+        houts() << llvm::formatv("connect failed: {0}\n", strerror(err)).str();
         return 1;
       }
 
@@ -790,7 +790,7 @@ skip_run:
         ssize_t ret = robust::write(remote_fd.get(), &magic[0], sizeof(magic));
 
         if (ret < 0) {
-          HumanOut() << llvm::formatv(
+          houts() << llvm::formatv(
               "failed to send magic bytes: {0}\n", strerror(-ret)).str();
           return 1;
         }
@@ -803,7 +803,7 @@ skip_run:
         char magic[5];
         ssize_t ret = robust::read(remote_fd.get(), &magic[0], sizeof(magic));
         if (ret < 0) {
-          HumanOut() << llvm::formatv(
+          houts() << llvm::formatv(
               "failed to receive magic bytes: {0}\n", strerror(-ret)).str();
           return 1;
         }
@@ -851,7 +851,7 @@ skip_run:
         ssize_t ret = robust::write(remote_fd.get(), &header, sizeof(header));
 
         if (ret < 0) {
-          HumanOut() << llvm::formatv(
+          houts() << llvm::formatv(
               "failed to send header to remote: {0}\n", strerror(-ret)).str();
 
           return 1;
@@ -867,7 +867,7 @@ skip_run:
         ssize_t ret = robust::write(remote_fd.get(), &NPinnedGlobals, sizeof(NPinnedGlobals));
 
         if (ret < 0) {
-          HumanOut() << llvm::formatv(
+          houts() << llvm::formatv(
               "failed to send NPinnedGlobals to remote: {0}\n",
               strerror(-ret)).str();
 
@@ -878,12 +878,12 @@ skip_run:
           uint8_t PinnedGlobalStrLen = PinnedGlobalStr.size();
 
           if (robust::write(remote_fd.get(), &PinnedGlobalStrLen, sizeof(PinnedGlobalStrLen)) < 0) {
-            HumanOut() << "failed to send PinnedGlobalStr to remote: {0}\n";
+            houts() << "failed to send PinnedGlobalStr to remote: {0}\n";
             return 0;
           }
 
           if (robust::write(remote_fd.get(), PinnedGlobalStr.c_str(), PinnedGlobalStr.size()) < 0) {
-            HumanOut() << "failed to send PinnedGlobalStr\n";
+            houts() << "failed to send PinnedGlobalStr\n";
             return 0;
           }
         }
@@ -896,29 +896,29 @@ skip_run:
       //
       {
         if (IsVerbose())
-          HumanOut() << "serializing...\n";
+          houts() << "serializing...\n";
 
-        HumanOut() << llvm::formatv("jv.Binaries.size()={0}\n", jv.Binaries.size()).str();
+        houts() << llvm::formatv("jv.Binaries.size()={0}\n", jv.Binaries.size()).str();
 
         SerializeJVToFile(jv, jv_file, tmpjv_path.c_str(), text);
 
         if (IsVerbose())
-          HumanOut() << "serialized.\n";
+          houts() << "serialized.\n";
 
         if (IsVerbose())
-          HumanOut() << llvm::formatv("sending {0}...\n", tmpjv_path.c_str()).str();
+          houts() << llvm::formatv("sending {0}...\n", tmpjv_path.c_str()).str();
 
         ssize_t ret = robust::sendfile_with_size(remote_fd.get(), tmpjv_path.c_str());
 
         if (ret < 0) {
-          HumanOut() << llvm::formatv(
+          houts() << llvm::formatv(
               "failed to send jv: {0}\n", strerror(-ret)).str();
 
           return 1;
         }
 
         if (IsVerbose())
-          HumanOut() << llvm::formatv("sent {0}.\n", tmpjv_path.c_str()).str();
+          houts() << llvm::formatv("sent {0}.\n", tmpjv_path.c_str()).str();
       }
 
       //
@@ -926,29 +926,29 @@ skip_run:
       //
       {
         if (IsVerbose())
-          HumanOut() << llvm::formatv("receiving {0}...\n", tmpjv_path.c_str()).str();
+          houts() << llvm::formatv("receiving {0}...\n", tmpjv_path.c_str()).str();
 
         ssize_t ret = robust::receive_file_with_size(remote_fd.get(), tmpjv_path.c_str(), 0666);
         if (ret < 0) {
-          HumanOut() << llvm::formatv(
+          houts() << llvm::formatv(
               "failed to receive jv from remote: {0}\n",
               strerror(-ret)).str();
           return 1;
         }
 
         if (IsVerbose())
-          HumanOut() << llvm::formatv("received {0}.\n", tmpjv_path.c_str()).str();
+          houts() << llvm::formatv("received {0}.\n", tmpjv_path.c_str()).str();
 
         if (IsVerbose())
-          HumanOut() << "unserializing...\n";
+          houts() << "unserializing...\n";
 
         // XXX is this really necessary for all cases?
         UnserializeJVFromFile(jv, jv_file, tmpjv_path.c_str(), text);
 
         if (IsVerbose())
-          HumanOut() << "unserialized.\n";
+          houts() << "unserialized.\n";
 
-        HumanOut() << llvm::formatv(" jv.Binaries.size()={0}\n", jv.Binaries.size()).str();
+        houts() << llvm::formatv(" jv.Binaries.size()={0}\n", jv.Binaries.size()).str();
       }
 
       for (const binary_t &binary : jv.Binaries) {
@@ -966,11 +966,11 @@ skip_run:
         std::string new_chrooted_path = chrooted_path.string() + ".new";
 
         if (IsVerbose())
-          HumanOut() << llvm::formatv("receiving {0}\n", chrooted_path.c_str()).str();
+          houts() << llvm::formatv("receiving {0}\n", chrooted_path.c_str()).str();
 
         ssize_t ret = robust::receive_file_with_size(remote_fd.get(), new_chrooted_path.c_str(), 0777);
         if (ret < 0) {
-          HumanOut()
+          houts()
               << llvm::formatv("failed to receive file {0} from remote: {1}\n",
                                chrooted_path.c_str(), strerror(-ret)).str();
           return 1;
@@ -978,7 +978,7 @@ skip_run:
 
         if (::rename(new_chrooted_path.c_str(), chrooted_path.c_str()) < 0) {
           int err = errno;
-          HumanOut() << llvm::formatv("rename of {0} to {1} failed: {2}\n",
+          houts() << llvm::formatv("rename of {0} to {1} failed: {2}\n",
                                       new_chrooted_path.c_str(),
                                       chrooted_path.c_str(),
                                       strerror(err)).str();
@@ -1099,12 +1099,12 @@ skip_run:
             "libjove_rt.dll";
 
         if (IsVerbose())
-          HumanOut() << "receiving jove runtime\n";
+          houts() << "receiving jove runtime\n";
 
         ssize_t ret =
             robust::receive_file_with_size(remote_fd.get(), rt_path.c_str(), 0777);
         if (ret < 0) {
-          HumanOut() << llvm::formatv(
+          houts() << llvm::formatv(
               "failed to receive runtime {0} from remote: {1}\n",
               rt_path.c_str(), strerror(-ret)).str();
           return 1;
@@ -1115,12 +1115,12 @@ skip_run:
             fs::path(Prefix) / "usr" / "lib" / "libjove_rt.so";
 
         if (IsVerbose())
-          HumanOut() << "receiving jove runtime\n";
+          houts() << "receiving jove runtime\n";
 
         ssize_t ret =
             robust::receive_file_with_size(remote_fd.get(), rt_path.c_str(), 0777);
         if (ret < 0) {
-          HumanOut() << llvm::formatv(
+          houts() << llvm::formatv(
               "failed to receive runtime {0} from remote: {1}\n",
               rt_path.c_str(), strerror(-ret)).str();
           return 1;
@@ -1195,12 +1195,12 @@ skip_run:
             fs::path(Prefix) / "usr" / "lib" / dfsan_rt_filename;
 
         if (IsVerbose())
-          HumanOut() << "receiving jove dfsan runtime\n";
+          houts() << "receiving jove dfsan runtime\n";
 
         ssize_t ret =
             robust::receive_file_with_size(remote_fd.get(), dfsan_rt_path.c_str(), 0777);
         if (ret < 0) {
-          HumanOut() << llvm::formatv(
+          houts() << llvm::formatv(
               "failed to receive runtime {0} from remote: {1}\n",
               dfsan_rt_path.c_str(), strerror(-ret)).str();
           return 1;
@@ -1247,7 +1247,7 @@ skip_run:
           std::string binary_filename = fs::path(b.path_str()).filename().string();
 
           if (IsVeryVerbose())
-            HumanOut() << llvm::formatv("{0}'s soname is {1}\n", b.path_str(), soname).str();
+            houts() << llvm::formatv("{0}'s soname is {1}\n", b.path_str(), soname).str();
 
           if (binary_filename != soname) {
             fs::path dst = chrooted_path.parent_path() / soname;
@@ -1326,7 +1326,7 @@ skip_run:
 #endif
 
       if (rc) {
-        HumanOut() << "jove analyze failed!\n";
+        houts() << "jove analyze failed!\n";
         return rc;
       }
 
@@ -1417,7 +1417,7 @@ skip_run:
 #endif
 
       if (rc) {
-        HumanOut() << "jove recompile failed!\n";
+        houts() << "jove recompile failed!\n";
         return rc;
       }
 

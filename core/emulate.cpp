@@ -12,6 +12,7 @@
 #include "symbolizer.h"
 #include "explore.h"
 #include "brkpt.h"
+#include "jove.skel.h"
 
 #include <vector>
 
@@ -32,6 +33,9 @@
 #include <llvm/Support/raw_ostream.h>
 #include <llvm/Support/WithColor.h>
 
+#include <bpf/bpf.h>
+#include <bpf/libbpf.h>
+
 #define GET_INSTRINFO_ENUM
 #include "LLVMGenInstrInfo.hpp"
 
@@ -47,6 +51,32 @@ using llvm::WithColor;
 namespace jove {
 
 typedef boost::format fmt;
+
+ptrace_emulator_t::ptrace_emulator_t(BootstrapTool &tool, disas_t &disas)
+    : tool(tool), disas(disas), pbpf(jove_bpf::open()) {
+  aassert(pbpf);
+  aassert(pbpf->obj);
+
+  struct bpf_program *prog;
+
+  bpf_object__for_each_program(prog, pbpf->obj) {
+    int ret = bpf_program__set_expected_attach_type(
+        prog, (enum bpf_attach_type)62 /* BPF_TRACE_PTRACE_BREAKPOINT */);
+    aassert(ret == 0);
+  }
+
+  int ret = jove_bpf::load(pbpf);
+  aassert(ret == 0);
+
+  bpf_object__for_each_program(prog, pbpf->obj) {
+    const int fd = bpf_program__fd(prog);
+    aassert(fd >= 0);
+
+    BPFProgramFDs.emplace(bpf_program__name(prog), fd);
+  }
+
+  aassert(!BPFProgramFDs.empty());
+}
 
 static std::string StringOfMCInst(disas_t &disas, const llvm::MCInst &Inst) {
   std::string res;
@@ -92,13 +122,13 @@ trapped_t::trapped_t(ptrace_emulator_t &emu,
                      binary_index_t BIdx,
                      taddr_t termpc,
                      const taddr_t TermAddr,
-                     B::ref Bin) : essential{ .TermAddr = TermAddr, .BIdx = BIdx} {
+                     B::ref Bin, bool bpfbrk) : essential{ .TermAddr = TermAddr, .BIdx = BIdx} {
   auto &b = emu.tool.jv.Binaries.at(BIdx);
 
 #if defined(__mips64) || defined(__mips__)
 #define THE_N 8
 #else
-#define THE_N THE_MAX_INST_LEN
+#define THE_N JOVE_INST_MAX_LEN
 #endif
 
 
@@ -136,11 +166,7 @@ trapped_t::trapped_t(ptrace_emulator_t &emu,
     __builtin_memcpy_inline(&InstBytes[0], Ptr, TargetBrkptLen);
   }
 
-#ifdef NDEBUG
   llvm::MCInst Inst;
-#else
-  llvm::MCInst &Inst = this->Inst;
-#endif
   uint64_t InstLen;
   aassert_msg(emu.disas.DisAsm->getInstruction(
       Inst, InstLen,
@@ -175,13 +201,34 @@ trapped_t::trapped_t(ptrace_emulator_t &emu,
   __builtin_memcpy_inline(&this->DelaySlotInsn, &InstBytes[4], sizeof(this->DelaySlotInsn));
 #endif
 
+  const char *bpf_sym = nullptr;
   try {
-    this->essential.single_step_proc =
+    std::tie(this->essential.single_step_proc, bpf_sym) =
         ptrace_emulation::load_single_step_proc(this->essential, Inst
 #if defined(__mips64) || defined(__mips__)
                                               , DelaySlotInst
 #endif
         );
+    ;
+
+    if (bpfbrk) {
+      auto it = emu.BPFProgramFDs.find(bpf_sym);
+      aassert(it != emu.BPFProgramFDs.end());
+
+      ptrace_bpf_config config = {
+          .prog_fd = static_cast<uint32_t>((*it).second),
+          .flags = 0,
+          .cookie = *((const uint64_t *)&this->essential.cookie)};
+
+      int ret = _jove_sys_ptrace(PTRACE_BPF_REGISTER, emu.tool._child.load(std::memory_order_relaxed), termpc, &config);
+
+      aassert_msg(ret == 0 || ret == -EBUSY, [&](void) -> std::string { return strerror(-ret); });
+      if (ret == -EBUSY)
+        WithColor::warning()
+            << llvm::formatv("{0}: PTRACE_BPF_REGISTER failed: {1}\n",
+                             __PRETTY_FUNCTION__, taddr2str(termpc));
+    }
+
     return;
   } catch (unsupported_opcode_exception &) {
     WithColor::error() << llvm::formatv("{0}: <unsupported> {1}\n",
@@ -198,9 +245,8 @@ trapped_t::trapped_t(ptrace_emulator_t &emu,
 template <typename... Args>
 using single_step_map_t =
     boost::unordered::unordered_flat_map<std::tuple<Args...>,
-                                         single_step_proc_t>;
+                                         std::pair<single_step_proc_t, const char *>>;
 
-// XXX
 __attribute__((unused)) static const unsigned Reg0 = 0;
 __attribute__((unused)) static const unsigned Reg1 = 0;
 __attribute__((unused)) static const unsigned Reg2 = 0;

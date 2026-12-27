@@ -223,9 +223,9 @@ void CodeDigger::RecoverLoop(int recover_fd) {
       block_signals(
           [&] { message = Recovery.RecoverBasicBlock(BIdx, BBIdx, Addr); });
 
-      HumanOut() << message << '\n';
+      houts() << message << '\n';
     } catch (const std::exception &e) {
-      HumanOut() << llvm::formatv(
+      houts() << llvm::formatv(
           __ANSI_RED "failed to recover: {0}" __ANSI_NORMAL_COLOR "\n",
           e.what()).str();
       break;

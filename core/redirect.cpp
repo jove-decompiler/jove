@@ -25,7 +25,7 @@ static void RedirectSigHandler(int no) {
   if (no == SIGINT) {
 #if 0
     if (tool.IsVerbose())
-      tool.HumanOut() << "Received SIGINT. Cancelling..\n";
+      tool.houts() << "Received SIGINT. Cancelling..\n";
 #endif
     tool.interrupted.store(true, std::memory_order_relaxed);
   }
@@ -33,7 +33,7 @@ static void RedirectSigHandler(int no) {
   pid_t child = get_redirectee();
   if (child < 0) {
 #if 0
-    tool.HumanOut() << llvm::formatv(
+    tool.houts() << llvm::formatv(
         "received {0} but no app to redirect to!\n", signame);
 #endif
     return;
@@ -45,7 +45,7 @@ static void RedirectSigHandler(int no) {
     std::string signame("SIG");
     signame.append(sigabbrev_np(no));
 
-    tool.HumanOut() << llvm::formatv("redirecting {0} to {1}... <{2}>\n",
+    tool.houts() << llvm::formatv("redirecting {0} to {1}... <{2}>\n",
                                      signame, child, sigdesc).str();
   }
 #endif
@@ -53,7 +53,7 @@ static void RedirectSigHandler(int no) {
   if (_jove_sys_kill(child, no) < 0) {
 #if 0
     int err = errno;
-    tool.HumanOut() << llvm::formatv("failed to redirect {0}\n", signame);
+    tool.houts() << llvm::formatv("failed to redirect {0}\n", signame);
 #endif
   }
 }

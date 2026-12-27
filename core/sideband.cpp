@@ -268,7 +268,7 @@ unsigned sideband_parser::handle_read_samples(const uint8_t *const begin,
   pidentifier = reinterpret_cast<const uint64_t *>(pos);
 
   assert(pidentifier);
-  //HumanOut() << "id=" << *pidentifier << '\n';
+  //houts() << "id=" << *pidentifier << '\n';
   const uint64_t id = *pidentifier;
   const sb_sample_type_t &the_sample_type = sb_info.stypes.at(id);
 

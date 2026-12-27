@@ -1,5 +1,6 @@
 #pragma once
 #include "jove/jove.h"
+#include "emulate.bpf.h"
 #include "ptrace.h"
 #include "parking.h"
 #include "disas.h"
@@ -15,6 +16,18 @@ namespace llvm {
 class MCInst;
 }
 #endif
+
+struct jove_bpf;
+
+// FIXME
+struct ptrace_bpf_config {
+    __u32 prog_fd;
+    __u32 flags;
+    __u64 cookie;
+};
+#define PTRACE_BPF_REGISTER   0x4213
+#define PTRACE_BPF_UNREGISTER 0x4214
+#define PTRACE_BPF_SET_RINGBUF 0x4215
 
 namespace jove {
 
@@ -47,31 +60,28 @@ struct __attribute__((packed)) essential_t {
   unsigned DT   : 1; /* (has) dynamic target? */
   unsigned IL   : 6; /* instruction length */
 
-#if defined(__x86_64__) || defined(__i386__)
-  int64_t Disp;
-  int64_t Scale;
-#elif defined(__aarch64__)
-  int32_t PCOff;
-#elif defined(__mips64) || defined(__mips__)
-  uint32_t DelaySlotInsn;
-#endif
+  cookie_t cookie;
 };
 
 struct unsupported_opcode_exception {};
 
 struct ptrace_emulation {
   [[noinline]]
-  static single_step_proc_t load_single_step_proc(essential_t &,
-                                                  llvm::MCInst &
+  static std::pair<single_step_proc_t, const char *>
+  load_single_step_proc(essential_t &,
+                        llvm::MCInst &
 #if defined(__mips64) || defined(__mips__)
-                                                , llvm::MCInst &
+                       ,llvm::MCInst &
 #endif
-                                                  );
+  );
 };
 
 struct ptrace_emulator_t : public VerboseThing {
   BootstrapTool &tool;
   disas_t &disas;
+  struct jove_bpf *pbpf = nullptr;
+
+  boost::unordered_flat_map<std::string_view, int> BPFProgramFDs;
 
   //
   // code cave size
@@ -103,23 +113,28 @@ struct ptrace_emulator_t : public VerboseThing {
   uint32_t gs_base = ~0u;
 #endif
 
-  ptrace_emulator_t(BootstrapTool &tool, disas_t &disas)
-      : tool(tool), disas(disas) {}
+  ptrace_emulator_t(BootstrapTool &, disas_t &);
 };
 
 struct __attribute__((packed)) trapped_t {
   using essential_t = essential_t;
   essential_t essential;
 
-#ifndef NDEBUG
-  llvm::MCInst Inst;
-#endif
-
-  explicit trapped_t(ptrace_emulator_t &,
+  trapped_t(ptrace_emulator_t &,
                      binary_index_t,
                      taddr_t termpc,
                      const taddr_t TermAddr,
-                     B::ref);
+                     B::ref,
+                     bool bpfbrk = true) noexcept(false);
+
+  trapped_t(const trapped_t &) = delete;
+  trapped_t(trapped_t &&other) : essential(other.essential) {}
+
+  trapped_t &operator=(const trapped_t &) = delete;
+  trapped_t &operator=(trapped_t &&other) {
+    this->essential = other.essential;
+    return *this;
+  }
 };
 
 #if defined(__mips64) || defined(__mips__)

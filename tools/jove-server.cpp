@@ -238,7 +238,7 @@ int ServerTool::ConnectionProc(const ConnectionProcArgs &args) {
     ssize_t ret = robust::write(data_socket, &magic[0], sizeof(magic));
 
     if (ret < 0) {
-      HumanOut() << llvm::formatv(
+      houts() << llvm::formatv(
           "failed to send magic bytes: {0}\n", strerror(-ret)).str();
       return 1;
     }
@@ -252,7 +252,7 @@ int ServerTool::ConnectionProc(const ConnectionProcArgs &args) {
     char magic[5];
     ssize_t ret = robust::read(data_socket, &magic[0], sizeof(magic));
     if (ret < 0) {
-      HumanOut() << llvm::formatv(
+      houts() << llvm::formatv(
           "failed to send magic bytes: {0}\n", strerror(-ret)).str();
       return 1;
     }

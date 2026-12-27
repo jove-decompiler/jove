@@ -183,8 +183,6 @@ constexpr bool is_target_compat = false;
 #error
 #endif
 
-std::string read_c_str(pid_t, uint64_t addr);
-
 template <bool Throw = true>
 static inline unsigned long peekdata(pid_t child, taddr_t addr) {
   unsigned long res = ~0ULL;

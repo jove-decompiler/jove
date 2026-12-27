@@ -155,7 +155,9 @@ int main(int argc, char **argv) {
 
 #ifndef JOVE_NO_TBB
   BOOST_SCOPE_DEFER [] {
+#if 0
     jove::tbb_hacks::pre_fork();
+#endif
     jove::tbb_hacks::disable();
   };
 #endif
@@ -190,6 +192,7 @@ int main(int argc, char **argv) {
   jove::setup_crash_signal_handler();
 #endif
   jove::setup_crash_handler();
+  try {
 
   if (jove::handle_exceptions([&] {
         std::unique_ptr<jove::Tool> tool((*MaybeToolCreationProc)());
@@ -199,6 +202,13 @@ int main(int argc, char **argv) {
 
         llvm::cl::ParseCommandLineOptions(argc, argv, Desc);
         tool->UpdateVerbosity();
+
+        if (!tool->opt_OutputForHumans.empty())
+          tool->OutputForHumansToFile(tool->opt_OutputForHumans.c_str());
+
+        if (!tool->opt_ToolOutput.empty())
+          tool->ToolOutputToFile(tool->opt_ToolOutput.c_str());
+
         jove::smartterm = tool->is_smart_terminal();
 
         rc = tool->Run();
@@ -220,6 +230,8 @@ int main(int argc, char **argv) {
   __builtin_unreachable();
   }
 
+  } catch (const jove::end_of_tool_exception &) {}
+
   return rc;
   }
 }
@@ -229,7 +241,8 @@ namespace fs = boost::filesystem;
 namespace jove {
 
 Tool::Tool()
-    : HumanOutputStreamPtr(&llvm::errs()),
+    : hfilep(stderr),
+      tfilep(stderr),
 
       JoveCategory("Specific Options"),
 
@@ -258,26 +271,37 @@ Tool::Tool()
 
       opt_DumbTerm("dumb-term",
                    llvm::cl::desc("Assume smart terminal does not exist"),
-                   llvm::cl::cat(JoveCategory))
+                   llvm::cl::cat(JoveCategory)),
 
+      opt_OutputForHumans("human-output",
+                          llvm::cl::desc("Print messages to the given file path"),
+                          llvm::cl::cat(JoveCategory)),
+
+      opt_ToolOutput("tool-output",
+                     llvm::cl::desc("Write output for this tool to the given file path"),
+                     llvm::cl::cat(JoveCategory))
 {}
 
 Tool::~Tool() {
   cleanup_temp_dir();
+  fclose(this->hfilep);
+  fclose(this->tfilep);
 }
 
 void Tool::UpdateVerbosity(void) {
   this->SetVerbosity(opt_Verbose, opt_VeryVerbose);
 }
 
-void Tool::HumanOutToFile(const std::string &path) {
-  std::error_code EC;
-  HumanOutputFileStream.reset(new llvm::raw_fd_ostream(path, EC));
+void Tool::OutputForHumansToFile(const char *path) {
+  FILE *hfilep = fopen(path, "w");
+  aassert(hfilep);
+  this->hfilep = hfilep;
+}
 
-  if (EC)
-    throw std::runtime_error("HumanOutToFile: failed to open \"" + path + "\"");
-
-  HumanOutputStreamPtr = HumanOutputFileStream.get();
+void Tool::ToolOutputToFile(const char *path) {
+  FILE *tfilep = fopen(path, "w");
+  aassert(tfilep);
+  this->tfilep = tfilep;
 }
 
 [[noreturn]] void Tool::die(const std::string &reason) {
@@ -288,12 +312,12 @@ void Tool::CURIOSITY(const std::string &message) {
   if (!IsVerbose())
     return;
 
-  HumanOut() << llvm::formatv(
+  houts() << llvm::formatv(
       __ANSI_BOLD_YELLOW "CURIOSITY: {0}" __ANSI_NORMAL_COLOR "\n", message).str();
 }
 
 void Tool::warn(const char *file, int line) {
-  HumanOut() << llvm::formatv("WARNING @ {0}:{1}\n", file, line).str();
+  houts() << llvm::formatv("WARNING @ {0}:{1}\n", file, line).str();
 }
 
 bool Tool::ShouldSleepOnCrash(void) const {
@@ -308,20 +332,20 @@ void Tool::print_command_environment(const char **envp) {
     if (strncmp(e, "JVPATH=", sizeof("JVPATH=") - 1) != 0)
       continue;
 
-    HumanOut() << e << ' ';
+    houts() << e << ' ';
     break;
   }
 }
 
 void Tool::print_command(const char **argv) {
   for (const char **argp = argv; *argp; ++argp) {
-    HumanOut() << *argp;
+    houts() << *argp;
 
     if (*(argp + 1))
-      HumanOut() << ' ';
+      houts() << ' ';
   }
 
-  HumanOut() << '\n';
+  houts() << '\n';
 }
 
 void Tool::on_exec(process::before_exec_t before_exec, const char **argv, const char **envp) {
@@ -336,7 +360,7 @@ void Tool::on_exec(process::before_exec_t before_exec, const char **argv, const 
 void Tool::on_exec_tool(process::before_exec_t before_exec, const char **argv, const char **envp) {
   if (IsVerbose()) {
     print_command_environment(envp);
-    HumanOut() << path_to_jove() << ' ';
+    houts() << path_to_jove() << ' ';
     print_command(argv);
   }
 
@@ -388,6 +412,9 @@ std::string Tool::jove_dir(void) {
 
 std::string Tool::jv_filename;
 bool Tool::is_jv_cow_copy = false;
+
+std::string JVTool<ToolKind::Dual>::initial_jv_filename;
+bool JVTool<ToolKind::Dual>::is_initial_jv_cow_copy = false;
 
 std::string Tool::get_path_to_jv(void) {
   if (char *var = getenv("JVPATH"))
@@ -458,7 +485,7 @@ const std::string &Tool::temporary_dir(void) {
     assert(!dir.empty());
 
     if (IsVerbose())
-      HumanOut() << llvm::formatv("created temporary directory at {0}\n", dir).str();
+      houts() << llvm::formatv("created temporary directory at {0}\n", dir).str();
   }
 
   return dir;
@@ -472,7 +499,7 @@ void Tool::cleanup_temp_dir(void) {
       fs::exists(_temp_dir) &&
       fs::is_directory(_temp_dir)) {
     if (IsVerbose())
-      HumanOut() << llvm::formatv(
+      houts() << llvm::formatv(
           "removing temporary directory at {0}{1}\n", _temp_dir,
           IsVeryVerbose() ? " (prevent by passing --no-rm-temp-dir)" : "").str();
 
@@ -482,7 +509,7 @@ void Tool::cleanup_temp_dir(void) {
 
 int Tool::reexec(std::span<const char *> extra_tool_args) {
   if (IsVeryVerbose())
-    HumanOut() << "re-exec'ing...\n";
+    houts() << "re-exec'ing...\n";
 
   std::vector<char *> argv;
   argv.reserve(saved.argc);
@@ -547,7 +574,7 @@ size_t BaseJVTool<MT, MinSize>::jvCreationSize(void) {
 }
 
 template <bool MT, bool MinSize>
-std::string BaseJVTool<MT, MinSize>::cow_copy_if_possible(
+std::pair<std::string, bool> BaseJVTool<MT, MinSize>::cow_copy_if_possible(
     const std::string &the_jv_filename) {
   int err;
   scoped_fd src_fd(({
@@ -563,7 +590,7 @@ std::string BaseJVTool<MT, MinSize>::cow_copy_if_possible(
 
   int fd_ = mkstemp(&cow_filename[0]);
   if (fd_ < 0)
-    return the_jv_filename; /* we failed to make a CoW copy :( */
+    return std::make_pair(the_jv_filename, false); /* we failed to make a CoW copy :( */
 
   scoped_fd dst_fd(fd_);
   assert(dst_fd);
@@ -571,11 +598,11 @@ std::string BaseJVTool<MT, MinSize>::cow_copy_if_possible(
   if (cp_reflink(src_fd.get(), dst_fd.get()) < 0) {
     WithColor::warning() << "filesystem does not support reflink copy!! XFS or "
                             "btrfs is recommended.\n";
-    return the_jv_filename;
+    return std::make_pair(the_jv_filename, false);
   }
 
   is_jv_cow_copy = true;
-  return cow_filename;
+  return std::make_pair(cow_filename, true);
 }
 
 template struct BaseJVTool<>;
