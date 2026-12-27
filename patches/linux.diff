@@ -791,7 +791,7 @@ index 000000000000..3d007ac47e47
 +}
 +}
 diff --git a/scripts/Makefile.clang b/scripts/Makefile.clang
-index b67636b28c35..53f1389e88fd 100644
+index b67636b28c35..aed4afdce060 100644
 --- a/scripts/Makefile.clang
 +++ b/scripts/Makefile.clang
 @@ -21,22 +21,37 @@ ifeq ($(CLANG_TARGET_FLAGS),)
@@ -820,7 +820,7 @@ index b67636b28c35..53f1389e88fd 100644
 +
 +CLANG_FLAGS += -DJOVE \
 +               -Xclang -load \
-+               -Xclang /usr/local/lib64/libcarbon-collect-19.so \
++               -Xclang /usr/local/lib/libcarbon-collect-19.so \
 +               -Xclang -add-plugin \
 +               -Xclang carbon-collect \
 +               -Xclang -plugin-arg-carbon-collect \
