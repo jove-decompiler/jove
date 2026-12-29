@@ -19,8 +19,6 @@
 
 namespace jove {
 
-class scoped_fd;
-
 namespace perf {
 
 static inline bool is_magic(uint64_t magic) {

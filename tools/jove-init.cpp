@@ -252,11 +252,10 @@ int InitTool::Run(void) {
   //
   tcg_t<> tcg;
   disas_t disas;
-  explorer_t<false, IsToolMinSize> explorer(jv_file, disas,
-                                            GetVerbosityLevel());
+  explorer_t<false, IsToolMinSize> explorer(disas, GetVerbosityLevel());
   auto worker =
       [&](unsigned BIdx) -> void {
-        binary_base_t<false /* !MT */, IsToolMinSize> b(jv_file, BIdx);
+        binary_base_t<false /* !MT */, IsToolMinSize> b(jv.get_segment_manager(), BIdx);
 
         //
         // Name
@@ -357,7 +356,7 @@ int InitTool::Run(void) {
     jv.Binaries.at(2).IsVDSO = true;
 
     assert(!explorer.get_jv());
-    jv.fixup(jv_file); // XXX
+    jv.fixup(); // XXX
   });
 
   return 0;

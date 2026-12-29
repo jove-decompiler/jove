@@ -116,13 +116,13 @@ struct binary_base_t;
 #include "jove/nop.h.inc"
 #include "jove/atomic.h.inc"
 #include "jove/mt.h.inc"
+#include "jove/ip.h.inc"
 #include "jove/perhaps_concurrent.h.inc"
 #include "jove/index.h.inc"
 #include "jove/deque.h.inc"
 #include "jove/adjacency_list.h.inc"
 #include "jove/table.h.inc"
 #include "jove/addr_intvl.h.inc"
-#include "jove/ip.h.inc"
 #include "jove/safe.h.inc"
 
 struct allocates_basic_block_t {
@@ -156,10 +156,8 @@ struct BBMap_t : public ip_base_rw_accessible_nospin<MT> {
   boost::interprocess::offset_ptr<bbmap_t> map = nullptr;
 
   BBMap_t() = delete;
-  explicit BBMap_t(jv_file_t &jv_file) noexcept
-      : psm(jv_file.get_segment_manager()),
-        map(ip_construct<bbmap_t>(*jv_file.get_segment_manager(),
-                                  jv_file.get_segment_manager())) {}
+  explicit BBMap_t(segment_manager_t &sm) noexcept
+      : psm(&sm), map(ip_construct<bbmap_t>(sm, &sm)) {}
 
   template <bool MT2>
   explicit BBMap_t(BBMap_t<MT2> &&other) noexcept {
@@ -873,7 +871,7 @@ struct function_analysis_t {
   ReverseCGVert(jv_base_t<MT, MinSize> &);
 
   function_analysis_t() noexcept                                  { this->Invalidate(); }
-  function_analysis_t(segment_manager_t *psm) noexcept : psm(psm) { this->Invalidate(); }
+  function_analysis_t(segment_manager_t &sm) noexcept : psm(&sm) { this->Invalidate(); }
   function_analysis_t(function_analysis_t &&other) noexcept
       : psm(other.psm),
         args(other.args),
@@ -962,7 +960,7 @@ struct function_t {
   }
 
   function_t() = delete;
-  function_t(segment_manager_t *psm) noexcept : Analysis(psm) {}
+  function_t(segment_manager_t &sm) noexcept : Analysis(sm) {}
   function_t(function_t &&other) noexcept
     : BIdx(other.BIdx),
       Idx(other.Idx),
@@ -977,7 +975,7 @@ struct function_t {
       : BIdx(b.Idx /* could be invalid */),
         Idx(Idx),
         EntryIdx(EntryIdx),
-        Analysis(&b.get_segment_manager()) {
+        Analysis(b.get_segment_manager()) {
     assert(is_basic_block_index_valid(EntryIdx));
   }
 
@@ -1017,11 +1015,11 @@ struct binary_analysis_t {
   binary_analysis_t(const binary_analysis_t &) = delete;
   binary_analysis_t &operator=(const binary_analysis_t &) = delete;
 
-  explicit binary_analysis_t(jv_file_t &jv_file) noexcept
-      : psm(jv_file.get_segment_manager()),
-        Functions(jv_file),
-        ICFG(jv_file),
-        objdump_thinks(jv_file.get_segment_manager()) {
+  explicit binary_analysis_t(segment_manager_t &sm) noexcept
+      : psm(&sm),
+        Functions(sm),
+        ICFG(sm),
+        objdump_thinks(sm) {
     hack_interprocess_graph(ICFG);
   }
 
@@ -1103,7 +1101,7 @@ struct binary_base_t {
   bool IsPIC = false;
   bool IsDynamicallyLoaded = false;
 
-  ip_unique_ptr<ip_func_index_vec> EmptyFIdxVec;
+  boost::interprocess::offset_ptr<ip_func_index_vec> EmptyFIdxVec;
   FunctionIndexVecs<MT> FIdxVecs;
 
   binary_analysis_t<MT, MinSize> Analysis;
@@ -1146,21 +1144,17 @@ struct binary_base_t {
     return Analysis.get_segment_manager();
   }
 
-  explicit binary_base_t(jv_file_t &jv_file,
+  explicit binary_base_t(segment_manager_t &sm,
                          binary_index_t Idx = invalid_binary_index) noexcept
       : Idx(Idx),
-        bbbmap(jv_file.get_segment_manager()),
-        BBMap(jv_file),
-        fnmap(jv_file.get_segment_manager()),
-        Name(jv_file.get_segment_manager()),
-        Data(jv_file.get_segment_manager()),
-        EmptyFIdxVec(boost::interprocess::make_managed_unique_ptr(
-            jv_file.construct<ip_func_index_vec>(
-                boost::interprocess::anonymous_instance)(
-                jv_file.get_segment_manager()),
-            jv_file)),
-        FIdxVecs(jv_file.get_segment_manager()),
-        Analysis(jv_file) {}
+        bbbmap(&sm),
+        BBMap(sm),
+        fnmap(&sm),
+        Name(&sm),
+        Data(&sm),
+        EmptyFIdxVec(ip_construct<ip_func_index_vec>(sm, &sm)),
+        FIdxVecs(&sm),
+        Analysis(sm) {}
 
   template <bool MT2>
   explicit binary_base_t(binary_base_t<MT2, MinSize> &&other) noexcept
@@ -1180,7 +1174,7 @@ struct binary_base_t {
         IsPIC(other.IsPIC),
         IsDynamicallyLoaded(other.IsDynamicallyLoaded),
 
-        EmptyFIdxVec(std::move(other.EmptyFIdxVec)),
+        EmptyFIdxVec(std::exchange(other.EmptyFIdxVec, nullptr)),
         FIdxVecs(std::move(other.FIdxVecs)),
 
         Analysis(std::move(other.Analysis)) {}
@@ -1208,12 +1202,21 @@ struct binary_base_t {
     IsPIC = other.IsPIC;
     IsDynamicallyLoaded = other.IsDynamicallyLoaded;
 
-    EmptyFIdxVec = std::move(other.EmptyFIdxVec);
     FIdxVecs = std::move(other.FIdxVecs);
+
+    ip_destroy(get_segment_manager(), this->EmptyFIdxVec.get());
+    EmptyFIdxVec = std::exchange(other.EmptyFIdxVec, nullptr);
 
     Analysis = std::move(other.Analysis);
 
     return *this;
+  }
+
+  ~binary_base_t() {
+    if (EmptyFIdxVec) {
+      ip_destroy(get_segment_manager(), EmptyFIdxVec.get());
+      EmptyFIdxVec = nullptr;
+    }
   }
 
   explicit binary_base_t() = delete;
@@ -1240,7 +1243,7 @@ allocates_basic_block_t::allocates_basic_block_t(binary_base_t<MT, MinSize> &b,
   basic_block_index_t Idx = ICFG.index_of_add_vertex(&b.get_segment_manager());
   auto &bbprop = ICFG[ICFG.template vertex<false>(Idx)];
   bbprop.addr.store(Addr, boost::memory_order_relaxed);
-  bbprop.Parents.template set<false>(*b.EmptyFIdxVec);
+  bbprop.Parents.template set<false>(*b.EmptyFIdxVec.get());
 
   store = Idx;
   BBIdx = Idx;
@@ -1279,7 +1282,6 @@ struct adds_binary_t {
   // adds new binary, stores index
   template <bool MT, bool MinSize>
   explicit adds_binary_t(binary_index_t &out,
-                         jv_file_t &,
                          jv_base_t<MT, MinSize> &,
                          const explorer_t<MT, MinSize> &,
                          get_data_t get_data,
@@ -1290,7 +1292,6 @@ struct adds_binary_t {
   // adds new binary, stores index
   template <bool MT, bool MinSize>
   explicit adds_binary_t(binary_index_t &out,
-                         jv_file_t &,
                          jv_base_t<MT, MinSize> &,
                          binary_base_t<MT, MinSize> &&) noexcept;
 
@@ -1376,8 +1377,8 @@ struct jv_base_t {
   struct Analysis_t {
     ip_call_graph_base_t<MT> ReverseCallGraph;
 
-    explicit Analysis_t(jv_file_t &jv_file) noexcept
-        : ReverseCallGraph(jv_file) {
+    explicit Analysis_t(segment_manager_t &sm) noexcept
+        : ReverseCallGraph(sm) {
       hack_interprocess_graph(ReverseCallGraph);
     }
 
@@ -1434,25 +1435,23 @@ struct jv_base_t {
     return *the_psm;
   }
 
-  explicit jv_base_t(jv_file_t &jv_file) noexcept
-      : psm(jv_file.get_segment_manager()),
-        Binaries(jv_file),
-        Analysis(jv_file),
-        hash_to_binary(jv_file.get_segment_manager()),
-        cached_hashes(jv_file.get_segment_manager()),
-        name_to_binaries(jv_file.get_segment_manager()) {}
+  explicit jv_base_t(segment_manager_t &sm) noexcept
+      : psm(&sm),
+        Binaries(sm),
+        Analysis(sm),
+        hash_to_binary(&sm),
+        cached_hashes(&sm),
+        name_to_binaries(&sm) {}
 
-  explicit jv_base_t(jv_base_t<MT, MinSize> &&other,
-                     jv_file_t &jv_file) noexcept
-      : psm(jv_file.get_segment_manager()),
+  explicit jv_base_t(jv_base_t<MT, MinSize> &&other) noexcept
+      : psm(&other.get_segment_manager()),
         Binaries(std::move(other.Binaries)),
         Analysis(std::move(other.Analysis)),
         hash_to_binary(std::move(other.hash_to_binary)),
         cached_hashes(std::move(other.cached_hashes)),
         name_to_binaries(std::move(other.name_to_binaries)) {}
 
-  explicit jv_base_t(jv_base_t<!MT, MinSize> &&other,
-                     jv_file_t &jv_file) noexcept;
+  explicit jv_base_t(jv_base_t<!MT, MinSize> &&other) noexcept;
 
   explicit jv_base_t() = delete;
   explicit jv_base_t(const jv_base_t &) = delete;
@@ -1477,17 +1476,15 @@ struct jv_base_t {
   template <bool ValidatePath = true>
   std::pair<binary_index_t, bool> AddFromPath(
       const explorer_t<MT, MinSize> &,
-      jv_file_t &,
       const char *path,
       on_newbin_proc_t<MT, MinSize> on_newbin = [](binary_t &) {},
       const AddOptions_t &Options = AddOptions_t());
 
   std::pair<binary_index_t, bool>
-  Add(jv_file_t &, binary_t &&, on_newbin_proc_t<MT, MinSize> on_newbin = [](binary_t &) {});
+  Add(binary_t &&, on_newbin_proc_t<MT, MinSize> on_newbin = [](binary_t &) {});
 
   std::pair<binary_index_t, bool>
   AddFromData(const explorer_t<MT, MinSize> &,
-              jv_file_t &,
               std::string_view data,
               const char *name = nullptr,
               on_newbin_proc_t<MT, MinSize> on_newbin = [](binary_t &) {},
@@ -1509,7 +1506,6 @@ private:
 
   std::pair<binary_index_t, bool>
   AddFromDataWithHash(const explorer_t<MT, MinSize> &,
-                      jv_file_t &,
                       get_data_t,
                       const hash_t &,
                       const char *name,
@@ -1524,8 +1520,8 @@ public:
 
   friend adds_binary_t;
 
-  void fixup(jv_file_t &);
-  void fixup_binary(jv_file_t &, const binary_index_t);
+  void fixup(void);
+  void fixup_binary(const binary_index_t);
 };
 
 #pragma GCC diagnostic pop

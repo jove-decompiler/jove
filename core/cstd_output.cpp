@@ -4,14 +4,21 @@
 
 namespace jove {
 
-CStdOutput::~CStdOutput() noexcept {
+template <bool MT>
+CStdOutput<MT>::~CStdOutput() noexcept {
   FILE *filep = this->filep;
   assert(filep);
 
   const int saved_errno = errno;
   auto s = view();
 
-  fwrite(s.data(), s.size(), 1, filep);
+  if constexpr (MT)
+    fwrite(s.data(), s.size(), 1, filep);
+  else
+    fwrite_unlocked(s.data(), s.size(), 1, filep);
 }
+
+template class CStdOutput<false>;
+template class CStdOutput<true>;
 
 }

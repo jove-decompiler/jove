@@ -88,8 +88,8 @@ public:
   CodeDigger()
       : opts(JoveCategory),
         symbolizer(jv, locator()),
-        Explorer(jv_file, jv, disas),
-        Recovery(jv_file, jv, Explorer, symbolizer) {}
+        Explorer(jv, disas),
+        Recovery(jv, Explorer, symbolizer) {}
 
   int Run(void) override;
 

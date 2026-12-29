@@ -285,8 +285,6 @@ Tool::Tool()
 
 Tool::~Tool() {
   cleanup_temp_dir();
-  fclose(this->hfilep);
-  fclose(this->tfilep);
 }
 
 void Tool::UpdateVerbosity(void) {

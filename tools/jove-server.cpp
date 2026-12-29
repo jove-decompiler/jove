@@ -431,7 +431,7 @@ int ServerTool::ConnectionProc(const ConnectionProcArgs &args) {
     bool IsCOFF = false;
 
     using jv_t_1 = jv_base_t<MT, MinSize>;
-    jv_t_1 &jv1 = *ip_construct<jv_t_1>(*jv_file.get_segment_manager(), jv_file);
+    jv_t_1 &jv1 = *ip_construct<jv_t_1>(*jv_file.get_segment_manager(), *jv_file.get_segment_manager());
     {
     auto &jv = jv1;
     UnserializeJVFromFile(jv, jv_file, jv_s_path.c_str(), text);
@@ -439,7 +439,7 @@ int ServerTool::ConnectionProc(const ConnectionProcArgs &args) {
     }
 
     using jv_t_2 = jv_base_t<AreWeMT, MinSize>;
-    jv_t_2 &jv2 = *ip_construct<jv_t_2>(*jv_file.get_segment_manager(), std::move(jv1), jv_file);
+    jv_t_2 &jv2 = *ip_construct<jv_t_2>(*jv_file.get_segment_manager(), std::move(jv1));
     {
     auto &jv = jv2;
     llvm::errs() << llvm::formatv(" jv.Binaries.size()={0}\n", jv.Binaries.size());
@@ -478,7 +478,7 @@ int ServerTool::ConnectionProc(const ConnectionProcArgs &args) {
     }
 
     using jv_t_3 = jv_t_1;
-    jv_t_3 &jv3 = *ip_construct<jv_t_3>(*jv_file.get_segment_manager(), std::move(jv2), jv_file);
+    jv_t_3 &jv3 = *ip_construct<jv_t_3>(*jv_file.get_segment_manager(), std::move(jv2));
     {
       auto &jv = jv3;
 

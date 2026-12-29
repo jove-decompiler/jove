@@ -89,28 +89,29 @@ class explorer_t : public VerboseThing {
 #undef VALUES1
 #undef VALUES2
 
-  jv_file_t &jv_file;
   boost::optional<jv_t &> maybe_jv;
+public:
   disas_t &disas;
+private:
 
   on_newbb_proc_t<MT, MinSize> on_newbb_proc = nop_on_newbb_proc<MT, MinSize>;
   on_newfn_proc_t<MT, MinSize> on_newfn_proc = nop_on_newfn_proc<MT, MinSize>;
 
 public:
-  explicit explorer_t(jv_file_t &jv_file, jv_t &jv, disas_t &disas,
+  explicit explorer_t(jv_t &jv, disas_t &disas,
                       unsigned VerbosityLevel = 0) noexcept
-      : VerboseThing(VerbosityLevel), jv_file(jv_file), maybe_jv(jv),
+      : VerboseThing(VerbosityLevel), maybe_jv(jv),
         disas(disas)
-        {}
+  {}
 
-  explicit explorer_t(jv_file_t &jv_file, disas_t &disas,
+  explicit explorer_t(disas_t &disas,
                       unsigned VerbosityLevel = 0) noexcept
-      : VerboseThing(VerbosityLevel), jv_file(jv_file), maybe_jv(boost::none),
-        disas(disas) {}
+      : VerboseThing(VerbosityLevel), maybe_jv(boost::none),
+        disas(disas)
+  {}
 
   explicit explorer_t(const explorer_t<MT, MinSize> &other) noexcept
       : VerboseThing(other.VerbosityLevel),
-        jv_file(other.jv_file),
         maybe_jv(boost::none),
         disas(other.disas),
         on_newbb_proc(other.on_newbb_proc),
@@ -119,7 +120,6 @@ public:
 
   explicit explorer_t(const explorer_t<!MT, MinSize> &other) noexcept
       : VerboseThing(other.VerbosityLevel),
-        jv_file(other.jv_file),
         maybe_jv(boost::none),
         disas(other.disas)
   {}

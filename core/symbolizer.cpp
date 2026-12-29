@@ -17,16 +17,30 @@ namespace jove {
 typedef boost::format fmt;
 
 template <bool MT, bool MinSize>
-symbolizer_base_t<MT, MinSize>::symbolizer_base_t(const jv_t &jv, locator_t &locator, bool Addr2Line)
-  : locator(locator), Addr2Line(Addr2Line), state(jv) {
-  llvm::symbolize::LLVMSymbolizer::Options Opts;
-  Opts.PrintFunctions = llvm::symbolize::FunctionNameKind::ShortName;
-  Opts.UseSymbolTable = true;
-  Opts.Demangle = false;
-  Opts.RelativeAddresses = false; /* FIXME? COFF */
-
-  Symbolizer = std::make_unique<llvm::symbolize::LLVMSymbolizer>(Opts);
-}
+symbolizer_base_t<MT, MinSize>::symbolizer_base_t(const jv_t &jv,
+                                                  locator_t &locator,
+                                                  bool Addr2Line)
+    : locator(locator), Addr2Line(Addr2Line), state(jv),
+      SymbolizerOpts{
+          .PrintFunctions = llvm::symbolize::FunctionNameKind::ShortName,
+          .PathStyle = llvm::symbolize::FileLineInfoKind::AbsoluteFilePath,
+          .UseSymbolTable = true,
+          .Demangle = true,
+          .RelativeAddresses = false,
+          .UntagAddresses = false,
+          .UseDIA = false,
+          .DefaultArch = {},
+          .DsymHints = {},
+          .FallbackDebugPath = {},
+          .DWPName = {},
+          .DebugFileDirectory = {},
+          .MaxCacheSize =
+              sizeof(size_t) == 4
+                  ? 1024 * 1024 * 1024 /* 1024 MiB */
+                  : static_cast<size_t>(6ULL * 1024 * 1024 * 1024) /* 6 GiB */
+      },
+      SafeSymbolizer(SymbolizerOpts)
+{}
 
 template <bool MT, bool MinSize>
 symbolizer_base_t<MT, MinSize>::~symbolizer_base_t() {}
@@ -158,15 +172,15 @@ std::string symbolizer_base_t<MT, MinSize>::addr2line(
       TheSectionedAddress = {Addr, section.original_index()};
     }
 
-    /* NOTE: LLVMSymbolizer is not thread-safe (it caches binaries). */
-    std::unique_lock<std::mutex> lck(mtx);
-    Symbolizer->symbolizeCode(b.path_str(), TheSectionedAddress);
+    auto e_lck = SafeSymbolizer.exclusive_access();
+    SafeSymbolizer.x.symbolizeCode(b.path_str(), TheSectionedAddress);
   });
 
   if (LineInfoOrErr) {
     llvm::DILineInfo LnInfo = *LineInfoOrErr;
 
     if (LnInfo.FileName != llvm::DILineInfo::BadString) {
+#if 1
       fs::path sourcePath = LnInfo.FileName;
 
 #if 0
@@ -182,6 +196,7 @@ std::string symbolizer_base_t<MT, MinSize>::addr2line(
         sourcePath = fs::canonical(sourcePath);
       else
         sourcePath = sourcePath.lexically_normal();
+#endif
 
       std::string line_desc = std::to_string(LnInfo.Line);
       std::string col_desc = std::to_string(LnInfo.Column);
@@ -189,7 +204,17 @@ std::string symbolizer_base_t<MT, MinSize>::addr2line(
       boost::trim(line_desc);
       boost::trim(col_desc);
 
-      std::string res = sourcePath.string() + ":" + line_desc + ":" + col_desc;
+#if 0
+      std::string res = std::move(LnInfo.FileName);
+#else
+      std::string res = sourcePath.string();
+#endif
+
+      res.push_back(':');
+      res.append(line_desc);
+      res.push_back(':');
+      res.append(col_desc);
+
       // FIXME get the function name by seeing what function the block is in
       if (LnInfo.FunctionName != llvm::DILineInfo::BadString)
         res.append(" <" + LnInfo.FunctionName + '>');

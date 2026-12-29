@@ -22,11 +22,10 @@ typedef boost::format fmt;
 
 template <bool MT, bool MinSize>
 recoverer_base_t<MT, MinSize>::recoverer_base_t(
-    jv_file_t &jv_file,
     jv_t &jv,
     explorer_t<MT, MinSize> &E,
     boost::optional<symbolizer_base_t<MT, MinSize> &> symbolizer)
-    : jv_file(jv_file), jv(jv), E(E), symbolizer(symbolizer), state(jv) {
+    : jv(jv), E(E), symbolizer(symbolizer), state(jv) {
   E.set_jv(jv);
 }
 
@@ -344,7 +343,7 @@ std::string recoverer_base_t<MT, MinSize>::RecoverForeignBinary(const char *path
   bool IsNew;
   binary_index_t BIdx;
 
-  std::tie(BIdx, IsNew) = jv.AddFromPath(E, jv_file, path);
+  std::tie(BIdx, IsNew) = jv.AddFromPath(E, path);
 
   if (!is_binary_index_valid(BIdx) || !IsNew)
     return "";

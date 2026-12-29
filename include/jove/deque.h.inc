@@ -14,7 +14,7 @@ struct ip_deque : public ip_base_rw_accessible<MT, Spin> {
 
   using type = boost::container::segtor<T, Alloc, DequeOptions>;
 
-  std::conditional_t<PointUnique, ip_unique_ptr<type>, type> _deque;
+  std::conditional_t<PointUnique, boost::interprocess::offset_ptr<type>, type> _deque;
 
   const type &container(void) const {
     if constexpr (PointUnique)
@@ -31,20 +31,31 @@ struct ip_deque : public ip_base_rw_accessible<MT, Spin> {
 
   ip_deque() = delete;
 
-  ip_deque(jv_file_t &jv_file)
+  ip_deque(segment_manager_t &sm)
     requires(PointUnique)
-      : _deque(boost::interprocess::make_managed_unique_ptr(
-            jv_file.construct<type>(boost::interprocess::anonymous_instance)(
-                jv_file.get_segment_manager()),
-            jv_file)) {}
+      : _deque(ip_construct<type>(sm, &sm)) {}
 
-  ip_deque(jv_file_t &jv_file)
+  ip_deque(segment_manager_t &sm)
     requires(!PointUnique)
-      : _deque(jv_file.get_segment_manager()) {}
+      : _deque(&sm) {}
+
+  ip_deque(ip_deque &&other)
+    requires(PointUnique)
+      : _deque(other._deque) {
+    other._deque = nullptr;
+  }
+
+  ~ip_deque() {
+    if constexpr (PointUnique)
+      destroy_owned_deque();
+  }
 
   template <bool MT2, bool Spin2>
   ip_deque(ip_deque<T, Alloc, MT2, Spin2, PointUnique> &&other) noexcept
-      : _deque(std::move(other._deque)) {}
+      : _deque(std::move(other._deque)) {
+    if constexpr (PointUnique)
+      other._deque = nullptr;
+  }
 
   template <bool MT2, bool Spin2>
   ip_deque &operator=(ip_deque<T, Alloc, MT2, Spin2, PointUnique> &&other) noexcept {
@@ -53,8 +64,22 @@ struct ip_deque : public ip_base_rw_accessible<MT, Spin> {
         return *this;
     }
 
-    _deque = std::move(other._deque);
+    if constexpr (PointUnique) {
+      this->destroy_owned_deque();
+      _deque = std::exchange(other._deque, nullptr);
+    } else {
+      _deque = std::move(other._deque);
+    }
+
     return *this;
+  }
+
+  void destroy_owned_deque(void) requires(PointUnique) {
+    if (!_deque)
+      return;
+
+    ip_destroy(*container().get_stored_allocator().get_segment_manager(), _deque.get());
+    _deque = nullptr;
   }
 
   unsigned size(void) const {

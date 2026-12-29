@@ -146,7 +146,6 @@ template <bool MT, bool MinSize>
 template <bool ValidatePath>
 std::pair<binary_index_t, bool>
 jv_base_t<MT, MinSize>::AddFromPath(const explorer_t<MT, MinSize> &explorer,
-                                    jv_file_t &jv_file,
                                     const char *path,
                                     on_newbin_proc_t<MT, MinSize> on_newbin,
                                     const AddOptions_t &Options) {
@@ -180,14 +179,12 @@ jv_base_t<MT, MinSize>::AddFromPath(const explorer_t<MT, MinSize> &explorer,
       return file_contents;
     };
 
-  return AddFromDataWithHash(explorer, jv_file, get_data, h, path,
-                             on_newbin, Options);
+  return AddFromDataWithHash(explorer, get_data, h, path, on_newbin, Options);
 }
 
 template <bool MT, bool MinSize>
 std::pair<binary_index_t, bool>
-jv_base_t<MT, MinSize>::Add(jv_file_t &jv_file,
-                            binary_t &&b,
+jv_base_t<MT, MinSize>::Add(binary_t &&b,
                             on_newbin_proc_t<MT, MinSize> on_newbin) {
   binary_index_t Res = invalid_binary_index;
   bool isNewBinary = false;
@@ -196,7 +193,7 @@ jv_base_t<MT, MinSize>::Add(jv_file_t &jv_file,
 
     if constexpr (MT) {
       isNewBinary = this->hash_to_binary.try_emplace_or_visit(
-          h, std::ref(Res), std::ref(jv_file), *this, std::move(b),
+          h, std::ref(Res), *this, std::move(b),
           [&](const auto &x) -> void {
             Res = static_cast<binary_index_t>(x.second);
           });
@@ -204,7 +201,7 @@ jv_base_t<MT, MinSize>::Add(jv_file_t &jv_file,
       auto it = this->hash_to_binary.find(h);
       if (it == this->hash_to_binary.end()) {
         isNewBinary = this->hash_to_binary
-                          .try_emplace(h, std::ref(Res), std::ref(jv_file),
+                          .try_emplace(h, std::ref(Res),
                                        *this, std::move(b))
                           .second;
         assert(isNewBinary);
@@ -251,13 +248,12 @@ jv_base_t<MT, MinSize>::Add(jv_file_t &jv_file,
 template <bool MT, bool MinSize>
 std::pair<binary_index_t, bool> jv_base_t<MT, MinSize>::AddFromData(
     const explorer_t<MT, MinSize> &explorer,
-    jv_file_t &jv_file,
     std::string_view data,
     const char *name,
     on_newbin_proc_t<MT, MinSize> on_newbin,
     const AddOptions_t &Options) {
   return AddFromDataWithHash(
-      explorer, jv_file,
+      explorer,
       [&](void) -> std::string_view { return data; },
       hash_data(data), name, on_newbin, Options);
 }
@@ -265,7 +261,6 @@ std::pair<binary_index_t, bool> jv_base_t<MT, MinSize>::AddFromData(
 template <bool MT, bool MinSize>
 std::pair<binary_index_t, bool> jv_base_t<MT, MinSize>::AddFromDataWithHash(
     const explorer_t<MT, MinSize> &explorer,
-    jv_file_t &jv_file,
     get_data_t get_data,
     const hash_t &h,
     const char *name,
@@ -276,7 +271,7 @@ std::pair<binary_index_t, bool> jv_base_t<MT, MinSize>::AddFromDataWithHash(
   try {
     if constexpr (MT) {
       isNewBinary = this->hash_to_binary.try_emplace_or_visit(
-          h, std::ref(Res), jv_file, *this, explorer, get_data, std::ref(h),
+          h, std::ref(Res), *this, explorer, get_data, std::ref(h),
           name, std::ref(Options), [&](const auto &x) -> void {
             Res = static_cast<binary_index_t>(x.second);
           });
@@ -285,7 +280,7 @@ std::pair<binary_index_t, bool> jv_base_t<MT, MinSize>::AddFromDataWithHash(
       if (it == this->hash_to_binary.end()) {
         isNewBinary =
             this->hash_to_binary
-                .try_emplace(h, std::ref(Res), jv_file,
+                .try_emplace(h, std::ref(Res),
                              *this, explorer,
                              get_data, std::ref(h), name,
                              std::ref(Options))
@@ -349,7 +344,6 @@ std::pair<binary_index_t, bool> jv_base_t<MT, MinSize>::AddFromDataWithHash(
 
 template <bool MT, bool MinSize>
 adds_binary_t::adds_binary_t(binary_index_t &out,
-                             jv_file_t &jv_file,
                              jv_base_t<MT, MinSize> &jv,
                              const explorer_t<MT, MinSize> &explorer,
                              get_data_t get_data,
@@ -379,7 +373,7 @@ adds_binary_t::adds_binary_t(binary_index_t &out,
   // if we make it here then it's most likely a legitimate binary of interest.
   //
   {
-    binary_base_t<false /* !MT */, MinSize> b(jv_file);
+    binary_base_t<false /* !MT */, MinSize> b(jv.get_segment_manager());
 
     if (name)
       to_ips(b.Name, name); /* set up name */
@@ -414,7 +408,7 @@ adds_binary_t::adds_binary_t(binary_index_t &out,
     }
   }
 
-  jv.fixup_binary(jv_file, BIdx);
+  jv.fixup_binary(BIdx);
 
   jv.generation.fetch_add(1, boost::memory_order_release);
 
@@ -423,7 +417,6 @@ adds_binary_t::adds_binary_t(binary_index_t &out,
 
 template <bool MT, bool MinSize>
 adds_binary_t::adds_binary_t(binary_index_t &out,
-                             jv_file_t &jv_file,
                              jv_base_t<MT, MinSize> &jv,
                              binary_base_t<MT, MinSize> &&b) noexcept {
   // don't ask questions
@@ -442,7 +435,7 @@ adds_binary_t::adds_binary_t(binary_index_t &out,
     }
   }
 
-  jv.fixup_binary(jv_file, BIdx);
+  jv.fixup_binary(BIdx);
 
   out = BIdx;
 }
@@ -467,8 +460,7 @@ void jv_base_t<MT, MinSize>::InvalidateAllFunctionAnalyses(void) {
 }
 
 template <bool MT, bool MinSize>
-void jv_base_t<MT, MinSize>::fixup_binary(jv_file_t &jv_file,
-                                          const binary_index_t BIdx) {
+void jv_base_t<MT, MinSize>::fixup_binary(const binary_index_t BIdx) {
   //
   // TODO explain why all this is necessary in the first place
   //
@@ -512,16 +504,15 @@ void jv_base_t<MT, MinSize>::fixup_binary(jv_file_t &jv_file,
 }
 
 template <bool MT, bool MinSize>
-void jv_base_t<MT, MinSize>::fixup(jv_file_t& jv_file) {
+void jv_base_t<MT, MinSize>::fixup(void) {
   for_each_binary(maybe_par_unseq, *this,
-                  [&](auto &b) { fixup_binary(jv_file, index_of_binary(b)); });
+                  [&](auto &b) { fixup_binary(index_of_binary(b)); });
 }
 
 template <bool MT, bool MinSize>
-jv_base_t<MT, MinSize>::jv_base_t(jv_base_t<!MT, MinSize> &&other,
-                                  jv_file_t &jv_file) noexcept
-    : psm(jv_file.get_segment_manager()),
-      Binaries(jv_file),
+jv_base_t<MT, MinSize>::jv_base_t(jv_base_t<!MT, MinSize> &&other) noexcept
+    : psm(&other.get_segment_manager()),
+      Binaries(other.get_segment_manager()),
       Analysis(std::move(other.Analysis)),
       hash_to_binary(std::move(other.hash_to_binary)),
       cached_hashes(std::move(other.cached_hashes)),
@@ -581,7 +572,7 @@ BOOST_PP_SEQ_FOR_EACH_PRODUCT(DO_INSTANTIATE, (VALUES_TO_INSTANTIATE_WITH1)(VALU
       AddFromPath<GET_VALUE(BOOST_PP_SEQ_ELEM(2, product))>(                   \
           const explorer_t<GET_VALUE(BOOST_PP_SEQ_ELEM(1, product)),           \
                            GET_VALUE(BOOST_PP_SEQ_ELEM(0, product))> &,        \
-          jv_file_t &, const char *,                                           \
+          const char *,                                                        \
           on_newbin_proc_t<GET_VALUE(BOOST_PP_SEQ_ELEM(1, product)),           \
                            GET_VALUE(BOOST_PP_SEQ_ELEM(0, product))>,          \
           const AddOptions_t &);

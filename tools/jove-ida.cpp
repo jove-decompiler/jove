@@ -131,7 +131,7 @@ int IDATool::Run(void) {
 
   tcg_t tcg;
   disas_t dis;
-  explorer_t E(jv_file, jv, dis);
+  explorer_t E(jv, dis);
 
   symbolizer_t symbolizer(jv, locator());
 

@@ -1,7 +1,9 @@
+#pragma once
 #include <sstream>
 
 namespace jove {
 
+template <bool MT = true>
 class CStdOutput final : public std::ostringstream {
   FILE *const filep;
 public:

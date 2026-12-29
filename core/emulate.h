@@ -114,18 +114,34 @@ struct ptrace_emulator_t : public VerboseThing {
 #endif
 
   ptrace_emulator_t(BootstrapTool &, disas_t &);
+
+  void Reset(void) {
+    this->ExecutableRegionAddress = 0x0;
+
+#if defined(TARGET_I386)
+    this->ss_base = ~0u;
+    this->cs_base = ~0u;
+    this->ds_base = ~0u;
+    this->es_base = ~0u;
+    this->fs_base = ~0u;
+    this->gs_base = ~0u;
+#endif
+  }
 };
 
 struct __attribute__((packed)) trapped_t {
   using essential_t = essential_t;
   essential_t essential;
 
-  trapped_t(ptrace_emulator_t &,
-                     binary_index_t,
-                     taddr_t termpc,
-                     const taddr_t TermAddr,
-                     B::ref,
-                     bool bpfbrk) noexcept(false);
+  trapped_t(disas_t &disas,
+            const taddr_t termpc,
+            const taddr_t TermAddr,
+            const void *Ptr,
+            const int mem_fd,
+            const bool Tracer,
+            const pid_t _tracer_pid,
+            const bool  _tracer_bpfbrk,
+    ptrace_emulator_t * _tracer_pemu) noexcept(false);
 
   trapped_t(const trapped_t &) = delete;
   trapped_t(trapped_t &&other) : essential(other.essential) {}

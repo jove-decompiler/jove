@@ -29,6 +29,7 @@ namespace jove {
 struct end_of_tool_exception {};
 
 class Tool : public VerboseThing {
+protected:
   FILE *hfilep = nullptr;
   FILE *tfilep = nullptr;
 
@@ -91,8 +92,11 @@ public:
   }
 
 public:
-  CStdOutput houts(void) { return CStdOutput(this->hfilep); }
-  CStdOutput touts(void) { return CStdOutput(this->tfilep); }
+  template <bool MT = true>
+  CStdOutput<MT> houts(void) { return CStdOutput<MT>(this->hfilep); }
+
+  template <bool MT = true>
+  CStdOutput<MT> touts(void) { return CStdOutput<MT>(this->tfilep); }
 
   template <typename ComputeArgs>
   pid_t RunExecutable(const std::string &exe_path,
@@ -312,7 +316,7 @@ struct BaseJVTool : public Tool {
   template <typename... Args>
   BaseJVTool(Args &&...args)
       : jv_file(std::forward<Args>(args)...),
-        jv(*jv_file.find_or_construct<jv_t>("JV")(jv_file)) {
+        jv(*jv_file.find_or_construct<jv_t>("JV")(*jv_file.get_segment_manager())) {
     DoCtorCommon();
   }
 
@@ -372,7 +376,7 @@ struct JVTool<ToolKind::Dual> : public BaseJVTool<>  {
         initial_jv_file(boost::interprocess::open_copy_on_write, ({
                std::tie(initial_jv_filename, is_initial_jv_cow_copy) = cow_copy_if_possible(get_path_to_jv());
                initial_jv_filename.c_str(); })),
-        initial_jv(*initial_jv_file.find_or_construct<jv_t>("JV")(initial_jv_file)) {
+        initial_jv(*initial_jv_file.find_or_construct<jv_t>("JV")(*initial_jv_file.get_segment_manager())) {
     if (is_initial_jv_cow_copy)
       ::unlink(initial_jv_filename.c_str());
 #if 0

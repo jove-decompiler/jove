@@ -15,6 +15,9 @@ T *ip_construct(segment_manager_t &sm, Args &&...args) {
 
 template <typename T>
 void ip_destroy(segment_manager_t &sm, T *p) {
+  if (!p)
+    return;
+
   p->~T();
   sm.deallocate(p);
 }

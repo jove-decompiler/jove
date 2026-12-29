@@ -118,13 +118,18 @@ static std::string StringOfMCInst(disas_t &disas, const llvm::MCInst &Inst) {
   return res;
 }
 
-trapped_t::trapped_t(ptrace_emulator_t &emu,
-                     binary_index_t BIdx,
-                     taddr_t termpc,
+trapped_t::trapped_t(disas_t &disas,
+                     const taddr_t termpc,
                      const taddr_t TermAddr,
-                     B::ref Bin, bool bpfbrk) : essential{ .TermAddr = TermAddr, .BIdx = BIdx} {
-  auto &b = emu.tool.jv.Binaries.at(BIdx);
+                     const void *Ptr,
+                     const int mem_fd,
+                     const bool Tracer,
+                     pid_t      _tracer_pid,
+                     const bool _tracer_bpfbrk,
+             ptrace_emulator_t *_tracer_pemu) {
+  this->essential.TermAddr = TermAddr;
 
+#if 0
 #if defined(__mips64) || defined(__mips__)
 #define THE_N 8
 #else
@@ -151,38 +156,29 @@ trapped_t::trapped_t(ptrace_emulator_t &emu,
   aassert(N >= TargetBrkptLen);
 
 #undef THE_N
+#endif
 
   std::vector<uint8_t> InstBytes;
-  InstBytes.resize(N);
+  InstBytes.resize(MaxInstLen);
 
-  aassert(emu.tool.peek(termpc, &InstBytes[0], N) == N);
+  aassert(robust::pread(mem_fd, &InstBytes[0], InstBytes.size(), termpc) == InstBytes.size());
 
-  //
-  // TODO: explain this
-  //
-  {
-    const void *Ptr = B::toMappedAddr(Bin, TermAddr);
-    aassert(Ptr);
-    __builtin_memcpy_inline(&InstBytes[0], Ptr, TargetBrkptLen);
-  }
+  // FIXME (.text relocations)
+  __builtin_memcpy_inline(&InstBytes[0], Ptr, TargetBrkptLen);
 
   llvm::MCInst Inst;
   uint64_t InstLen;
-  aassert_msg(emu.disas.DisAsm->getInstruction(
-      Inst, InstLen,
-      llvm::ArrayRef<uint8_t>(
-          reinterpret_cast<const uint8_t *>(InstBytes.data()), N),
-      TermAddr, llvm::nulls()),
+  aassert_msg(disas.DisAsm->getInstruction(Inst, InstLen, InstBytes, TermAddr, llvm::nulls()),
     [&](void) -> std::string {
       std::string bytes;
       for (uint8_t byte : InstBytes)
         bytes.append((fmt(" %02lx") % byte).str());
 
-      return (fmt("failed to disassemble instruction at 0x%lx (%s:0x%lx), bytes:%s")
-              % termpc % b.Name.c_str() % TermAddr % bytes).str();
+      return "failed to disassemble instruction at " + taddr2str(termpc) +
+             " (" + taddr2str(TermAddr) + "), bytes:" + bytes;
     });
 
-  aassert(InstLen <= 0xf);
+  aassert(InstLen <= MaxInstLen);
 
   this->essential.IL = InstLen;
 
@@ -201,9 +197,12 @@ trapped_t::trapped_t(ptrace_emulator_t &emu,
   __builtin_memcpy_inline(&this->DelaySlotInsn, &InstBytes[4], sizeof(this->DelaySlotInsn));
 #endif
 
-  const char *bpf_sym = nullptr;
+  struct {
+    const char *bpf_sym = nullptr;
+  } _tracer;
+
   try {
-    std::tie(this->essential.single_step_proc, bpf_sym) =
+    std::tie(this->essential.single_step_proc, _tracer.bpf_sym) =
         ptrace_emulation::load_single_step_proc(this->essential, Inst
 #if defined(__mips64) || defined(__mips__)
                                               , DelaySlotInst
@@ -211,8 +210,10 @@ trapped_t::trapped_t(ptrace_emulator_t &emu,
         );
     ;
 
-    if (bpfbrk) {
-      auto it = emu.BPFProgramFDs.find(bpf_sym);
+    if (Tracer && _tracer_bpfbrk) {
+      auto &emu = *_tracer_pemu;
+
+      auto it = emu.BPFProgramFDs.find(_tracer.bpf_sym);
       aassert(it != emu.BPFProgramFDs.end());
 
       ptrace_bpf_config config = {
@@ -220,7 +221,7 @@ trapped_t::trapped_t(ptrace_emulator_t &emu,
           .flags = 0,
           .cookie = *((const uint64_t *)&this->essential.cookie)};
 
-      int ret = _jove_sys_ptrace(PTRACE_BPF_REGISTER, emu.tool._child.load(std::memory_order_relaxed), termpc, &config);
+      int ret = _jove_sys_ptrace(PTRACE_BPF_REGISTER, _tracer_pid, termpc, &config);
 
       aassert_msg(ret == 0 || ret == -EBUSY, [&](void) -> std::string { return strerror(-ret); });
       if (ret == -EBUSY)
@@ -233,13 +234,14 @@ trapped_t::trapped_t(ptrace_emulator_t &emu,
   } catch (unsupported_opcode_exception &) {
     WithColor::error() << llvm::formatv("{0}: <unsupported> {1}\n",
                                         __PRETTY_FUNCTION__,
-                                        StringOfMCInst(emu.disas, Inst));
+                                        StringOfMCInst(disas, Inst));
   } catch (std::out_of_range &) {
     WithColor::error() << llvm::formatv("{0}: <out-of-range> {1}\n",
                                         __PRETTY_FUNCTION__,
-                                        StringOfMCInst(emu.disas, Inst));
+                                        StringOfMCInst(disas, Inst));
   }
-  _exit(1);
+
+  std::abort();
 }
 
 template <typename... Args>

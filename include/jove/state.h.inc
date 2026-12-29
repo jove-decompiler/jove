@@ -67,7 +67,7 @@ struct jv_state_t {
   const jv_base_t<MT, MinSize> &jv;
   using bb_t = typename ip_icfg_base_t<MT>::vertex_descriptor;
   using binary_t = binary_base_t<MT, MinSize>;
-  void *const pTool = nullptr;
+  void *const pctx = nullptr;
 
 private:
   template <typename T, StateOpt Opts>
@@ -159,8 +159,8 @@ private:
   }
 
 public:
-  explicit jv_state_t(const jv_base_t<MT, MinSize> &jv, void *pTool = nullptr)
-      : jv(jv), pTool(pTool) {
+  explicit jv_state_t(const jv_base_t<MT, MinSize> &jv, void *pctx = nullptr)
+      : jv(jv), pctx(pctx) {
     if constexpr (has_flag_v<BOpts, StateOpt::Eager>)
       eager();
   }
@@ -428,7 +428,7 @@ private:
 public:
   struct FakeTool {};
 
-  template <typename ToolTy = FakeTool>
+  template <typename CtxTy = FakeTool>
   std::add_lvalue_reference_t<BinaryStateTy>
   for_binary(const binary_t &b)
     requires(!std::is_void_v<BinaryStateTy>)
@@ -439,11 +439,11 @@ public:
     if constexpr (has_flag_v<BOpts, StateOpt::LazyInitialization>) {
       if constexpr (std::constructible_from<BinaryStateTy,
                                             const binary_t &,
-                                            ToolTy &>) {
-        void *const TheToolPtr = this->pTool;
-        assert(TheToolPtr);
+                                            std::add_lvalue_reference_t<typename std::remove_reference<CtxTy>::type>>) {
+        void *const the_pctx = this->pctx;
+        assert(the_pctx);
         LAZY_MAKE_AND_RETURN(binary, BOpts, slotp, BinaryStateTy, b,
-                             *reinterpret_cast<ToolTy *>(TheToolPtr));
+                             *reinterpret_cast<std::remove_reference<CtxTy>::type *>(the_pctx));
       } else {
         LAZY_MAKE_AND_RETURN(binary,BOpts,slotp,BinaryStateTy, b);
       }

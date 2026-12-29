@@ -17,7 +17,6 @@ class recoverer_base_t {
 
   using bb_t = binary_t::bb_t;
 
-  jv_file_t &jv_file;
   jv_t &jv;
 
   explorer_t<MT, MinSize> &E;
@@ -36,8 +35,8 @@ class recoverer_base_t {
   std::string addr2str(binary_t &, taddr_t);
 
 public:
-  recoverer_base_t(jv_file_t &, jv_t &, explorer_t<MT, MinSize> &,
-               boost::optional<symbolizer_base_t<MT, MinSize> &>);
+  recoverer_base_t(jv_t &, explorer_t<MT, MinSize> &,
+                   boost::optional<symbolizer_base_t<MT, MinSize> &>);
   ~recoverer_base_t();
 
   uint64_t AddressOfTerminatorAtBasicBlock(binary_index_t BIdx,

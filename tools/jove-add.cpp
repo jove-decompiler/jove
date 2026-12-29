@@ -35,7 +35,7 @@ JOVE_REGISTER_TOOL("add", AddTool);
 
 int AddTool::Run(void) {
   disas_t disas;
-  explorer_t E(jv_file, jv, disas, IsVeryVerbose());
+  explorer_t E(jv, disas, IsVeryVerbose());
 
   for (const std::string &filename : opts.DSO) {
     if (!fs::exists(filename)) {
@@ -46,7 +46,7 @@ int AddTool::Run(void) {
     if (IsVerbose())
       houts() << llvm::formatv("adding \"{0}\"\n", filename).str();
 
-    jv.AddFromPath(E, jv_file, filename.c_str());
+    jv.AddFromPath(E, filename.c_str());
   }
 
   return 0;

@@ -29,7 +29,7 @@
 
 namespace jove {
 
-static __THREAD_IF_WE_ARE_MT jv_file_t *pFile_hack = nullptr; /* XXX */
+static __THREAD_IF_WE_ARE_MT segment_manager_t *psm_hack = nullptr; /* XXX */
 static __THREAD_IF_WE_ARE_MT bool IsMT_hack, IsMinSize_hack; /* for DynTargets_t */
 
 }
@@ -462,10 +462,9 @@ static void save(Archive &ar, const jove::BBMap_t<MT> &BBMap,
 
 template <class Archive, bool MT>
 static void load(Archive &ar, jove::BBMap_t<MT> &BBMap, const unsigned int) {
-  assert(jove::pFile_hack);
-  jove::jv_file_t &jv_file = *jove::pFile_hack;
+  jove::segment_manager_t &sm = *jove::psm_hack;
 
-  jove::BBMap_t<MT> TheBBMap(jv_file);
+  jove::BBMap_t<MT> TheBBMap(sm);
 
   jove::bbmap_t &map = *TheBBMap.map;
 
@@ -542,8 +541,7 @@ static void save(Archive &ar, const jove::bbprop_t &bbprop, const unsigned int) 
 //   &BOOST_SERIALIZATION_NVP(bbprop.Analysis)
   ;
 
-  assert(jove::pFile_hack);
-  jove::jv_file_t &jv_file = *jove::pFile_hack;
+  jove::segment_manager_t &sm = *jove::psm_hack;
 
 #define MT_POSSIBILTIES                                                        \
     ((true))                                                                   \
@@ -566,7 +564,7 @@ static void save(Archive &ar, const jove::bbprop_t &bbprop, const unsigned int) 
     } else {                                                                   \
       jove::DynTargets_t<GET_VALUE(BOOST_PP_SEQ_ELEM(0, product)),             \
                          GET_VALUE(BOOST_PP_SEQ_ELEM(1, product))>             \
-          DynTargets(jv_file.get_segment_manager());                           \
+          DynTargets(&sm);                                                     \
       ar &BOOST_SERIALIZATION_NVP(DynTargets);                                 \
     }                                                                          \
     return;                                                                    \
@@ -591,8 +589,7 @@ static void load(Archive &ar, jove::bbprop_t &bbprop, const unsigned int) {
 //   &BOOST_SERIALIZATION_NVP(bbprop.Analysis)
   ;
 
-  assert(jove::pFile_hack);
-  jove::jv_file_t &jv_file = *jove::pFile_hack;
+  jove::segment_manager_t &sm = *jove::psm_hack;
 
 #define MT_POSSIBILTIES                                                        \
     ((true))                                                                   \
@@ -610,14 +607,12 @@ static void load(Archive &ar, jove::bbprop_t &bbprop, const unsigned int) {
         jove::DynTargets_t<GET_VALUE(BOOST_PP_SEQ_ELEM(0, product)),           \
                            GET_VALUE(BOOST_PP_SEQ_ELEM(1, product))>;          \
                                                                                \
-    jove::segment_manager_t *const sm = jv_file.get_segment_manager();         \
-                                                                               \
     static_assert(alignof(OurDynTargets_t) >= 4);                              \
-    void *mem = sm->allocate_aligned(sizeof(OurDynTargets_t),                  \
+    void *mem = sm.allocate_aligned(sizeof(OurDynTargets_t),                   \
                                      alignof(OurDynTargets_t));                \
     assert(mem);                                                               \
                                                                                \
-    OurDynTargets_t *const pTheDynTargets = new (mem) OurDynTargets_t(sm);     \
+    OurDynTargets_t *const pTheDynTargets = new (mem) OurDynTargets_t(&sm);    \
                                                                                \
     {                                                                          \
       OurDynTargets_t &DynTargets = *pTheDynTargets;                           \
@@ -626,7 +621,7 @@ static void load(Archive &ar, jove::bbprop_t &bbprop, const unsigned int) {
                                                                                \
     if (pTheDynTargets->empty()) {                                             \
       pTheDynTargets->~OurDynTargets_t();                                      \
-      sm->deallocate(pTheDynTargets);                                          \
+      sm.deallocate(pTheDynTargets);                                           \
     } else {                                                                   \
       uintptr_t addr = reinterpret_cast<uintptr_t>(pTheDynTargets);            \
       addr |= (jove::IsMT_hack ? 1u : 0u) | (jove::IsMinSize_hack ? 2u : 0u);  \
@@ -678,22 +673,19 @@ template <class Archive, bool MT, bool MinSize>
 static void load_construct_data(Archive &ar,
                                 jove::binary_base_t<MT, MinSize> *t,
                                 const unsigned int file_version) {
-  assert(jove::pFile_hack);
-  ::new (t)jove::binary_base_t<MT, MinSize>(*jove::pFile_hack);
+  ::new (t)jove::binary_base_t<MT, MinSize>(*jove::psm_hack);
 }
 
 template <class Archive>
 static inline void load_construct_data(Archive &ar, jove::function_t *t,
                                        const unsigned int file_version) {
-  assert(jove::pFile_hack);
-  ::new (t)jove::function_t(jove::pFile_hack->get_segment_manager());
+  ::new (t)jove::function_t(*jove::psm_hack);
 }
 
 template <class Archive>
 static inline void load_construct_data(Archive &ar, jove::ip_string *t,
                                        const unsigned int file_version) {
-  assert(jove::pFile_hack);
-  ::new (t)jove::ip_string(jove::pFile_hack->get_segment_manager());
+  ::new (t)jove::ip_string(jove::psm_hack);
 }
 
 template <class Archive>
@@ -701,8 +693,7 @@ static inline void load_construct_data(
     Archive &ar,
     jove::ip_binary_index_set *t,
     const unsigned int file_version) {
-  assert(jove::pFile_hack);
-  ::new (t)jove::ip_binary_index_set(jove::pFile_hack->get_segment_manager());
+  ::new (t)jove::ip_binary_index_set(jove::psm_hack);
 }
 
 
@@ -716,7 +707,7 @@ void SerializeJV(const jv_base_t<MT, MinSize> &in,
 		 jv_file_t &jv_file,
                  std::ostream &os,
 		 bool text) {
-  pFile_hack = &jv_file;
+  psm_hack = &in.get_segment_manager();
   IsMT_hack = MT;
   IsMinSize_hack = MinSize;
 
@@ -744,10 +735,9 @@ void SerializeJVToFile(const jv_base_t<MT, MinSize> &in,
 
 template <bool MT, bool MinSize>
 void UnserializeJV(jv_base_t<MT, MinSize> &out,
-		   jv_file_t &jv_file,
-                   std::istream &is,
-		   bool text) {
-  pFile_hack = &jv_file;
+                   jv_file_t &jv_file,
+                   std::istream &is, bool text) {
+  psm_hack = &out.get_segment_manager();
   IsMT_hack = MT;
   IsMinSize_hack = MinSize;
 
@@ -772,17 +762,13 @@ void UnserializeJV(jv_base_t<MT, MinSize> &out,
                          auto &ICFG = b.Analysis.ICFG;
                          bbprop_t &bbprop = ICFG[bb];
 
-                         ip_func_index_vec *const pEmptyFIdxVec = b.EmptyFIdxVec.get().get();
-                         assert(pEmptyFIdxVec);
-                         bbprop.Parents.template set<false>(*pEmptyFIdxVec);
+                         bbprop.Parents.template set<false>(*b.EmptyFIdxVec.get());
                        });
 }
 
 template <bool MT, bool MinSize>
-void UnserializeJVFromFile(jv_base_t<MT, MinSize> &out,
-			   jv_file_t &jv_file,
-                           const char *path,
-			   bool text) {
+void UnserializeJVFromFile(jv_base_t<MT, MinSize> &out, jv_file_t &jv_file,
+                           const char *path, bool text) {
   std::ifstream ifs(path, std::ios::in | std::ios::binary);
   if (!ifs.is_open())
     throw std::runtime_error("UnserializeJVFromFile: failed to open " +

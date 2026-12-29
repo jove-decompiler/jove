@@ -167,6 +167,8 @@ set(JOVE_SOURCES
     ../core/pipe.cpp
     ../core/prefetch.cpp
     ../core/process.cpp
+    ../core/procmap.cpp
+    ../core/procfdmm.cpp
     ../core/procmap_query.cpp
     ../core/ptrace.cpp
     ../core/recompile.cpp

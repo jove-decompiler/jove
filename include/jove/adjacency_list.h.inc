@@ -17,7 +17,7 @@ struct ip_adjacency_list : public ip_base_rw_accessible<MT, Spin> {
                                      VertexProperty, EdgeProperty,
                                      GraphProperty, EdgeListS>;
 
-  std::conditional_t<PointUnique, ip_unique_ptr<type>, type> _adjacency_list;
+  std::conditional_t<PointUnique, boost::interprocess::offset_ptr<type>, type> _adjacency_list;
 
   const type &container(void) const {
     if constexpr (PointUnique)
@@ -50,18 +50,13 @@ struct ip_adjacency_list : public ip_base_rw_accessible<MT, Spin> {
 
   ip_atomic<uint32_t> _size = 0;
 
-  ip_adjacency_list(jv_file_t &jv_file)
+  ip_adjacency_list(segment_manager_t &sm)
     requires(PointUnique)
-      : _adjacency_list(boost::interprocess::make_managed_unique_ptr(
-            jv_file.construct<type>(boost::interprocess::anonymous_instance)(
-                typename type::graph_property_type(),
-                jv_file.get_segment_manager()),
-            jv_file)) {}
+      : _adjacency_list(ip_construct<type>(sm, typename type::graph_property_type(), &sm)) {}
 
-  ip_adjacency_list(jv_file_t &jv_file)
+  ip_adjacency_list(segment_manager_t &sm)
     requires(!PointUnique)
-      : _adjacency_list(typename type::graph_property_type(),
-                        jv_file.get_segment_manager()) {}
+      : _adjacency_list(typename type::graph_property_type(), &sm) {}
 
   template <bool MT2, bool Spin2>
   ip_adjacency_list(
@@ -69,8 +64,9 @@ struct ip_adjacency_list : public ip_base_rw_accessible<MT, Spin> {
                         DirectedS, VertexProperty, EdgeProperty, GraphProperty,
                         EdgeListS> &&other) noexcept
       : _adjacency_list(std::move(other._adjacency_list)),
-        _size(other._size.load(boost::memory_order_relaxed)) {
-    other._size.store(0, boost::memory_order_relaxed);
+        _size(other._size.exchange(0, boost::memory_order_relaxed)) {
+    if constexpr (PointUnique)
+      other._adjacency_list = nullptr;
   }
 
   template <bool MT2, bool Spin2>
@@ -83,9 +79,13 @@ struct ip_adjacency_list : public ip_base_rw_accessible<MT, Spin> {
         return *this;
     }
 
-    _adjacency_list = std::move(other._adjacency_list);
-    _size.store(other._size.load(boost::memory_order_relaxed));
-    other._size.store(0, boost::memory_order_relaxed);
+    if constexpr (PointUnique) {
+      destroy_owned_graph();
+      _adjacency_list = std::exchange(other._adjacency_list, nullptr);
+    } else {
+      _adjacency_list = std::move(other._adjacency_list);
+    }
+    _size.store(other._size.exchange(0, boost::memory_order_relaxed));
     return *this;
   }
 
@@ -100,6 +100,19 @@ struct ip_adjacency_list : public ip_base_rw_accessible<MT, Spin> {
   operator=(const ip_adjacency_list<
             MT2, Spin2, PointUnique, OutEdgeListS, VertexListS, DirectedS,
             VertexProperty, EdgeProperty, GraphProperty, EdgeListS> &) = delete;
+
+  void destroy_owned_graph(void) requires(PointUnique) {
+    if (!_adjacency_list)
+      return;
+
+    ip_destroy(*container().m_vertices.get_stored_allocator().get_segment_manager(), _adjacency_list.get());
+    _adjacency_list = nullptr;
+  }
+
+  ~ip_adjacency_list() {
+    if constexpr (PointUnique)
+      destroy_owned_graph();
+  }
 
 #define ARE_WE_CONST \
   std::is_const_v<std::remove_reference_t<decltype(*this)>>

@@ -21,7 +21,7 @@ private:
   template <bool> friend struct objdump_thinks_t;
 
 public:
-  objdump_thinks_t(segment_manager_t *psm) : good(alloc_type(psm)) {}
+  objdump_thinks_t(segment_manager_t &sm) : good(alloc_type(&sm)) {}
 
   template <bool MT2>
   objdump_thinks_t(const objdump_thinks_t<MT2> &other) noexcept

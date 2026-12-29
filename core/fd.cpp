@@ -7,7 +7,8 @@
 
 namespace jove {
 
-std::string scoped_fd::readlink_path(void) const noexcept(false) {
+template <bool ConsecutivePair>
+std::string _scoped_fd<ConsecutivePair>::readlink_path(void) const noexcept(false) {
   std::string res;
   res.resize(2 * PATH_MAX);
 
@@ -24,5 +25,8 @@ std::string scoped_fd::readlink_path(void) const noexcept(false) {
 
   return res;
 }
+
+template struct _scoped_fd<false>;
+template struct _scoped_fd<true>;
 
 }
