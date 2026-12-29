@@ -1,0 +1,307 @@
+diff --git a/config.mk b/config.mk
+index c27b72b9..5f3ad783 100644
+--- a/config.mk
++++ b/config.mk
+@@ -1,2 +1,2 @@
+-THE_TARGETS := i386 x86_64 aarch64 mipsel mips64el
+-THE_PLATFORMS := linux win
++THE_TARGETS := aarch64
++THE_PLATFORMS := linux
+diff --git a/patches/gentoo-arm64.patch b/patches/gentoo-arm64.patch
+new file mode 100644
+index 00000000..e69de29b
+diff --git a/patches/linux.diff b/patches/linux.diff
+index 4ca6ae5a..c9d751c4 100644
+--- a/patches/linux.diff
++++ b/patches/linux.diff
+@@ -791,7 +791,7 @@ index 000000000000..3d007ac47e47
+ +}
+ +}
+ diff --git a/scripts/Makefile.clang b/scripts/Makefile.clang
+-index b67636b28c35..aed4afdce060 100644
++index b67636b28c35..c6edf271b80b 100644
+ --- a/scripts/Makefile.clang
+ +++ b/scripts/Makefile.clang
+ @@ -21,22 +21,37 @@ ifeq ($(CLANG_TARGET_FLAGS),)
+@@ -820,7 +820,7 @@ index b67636b28c35..aed4afdce060 100644
+ +
+ +CLANG_FLAGS += -DJOVE \
+ +               -Xclang -load \
+-+               -Xclang /usr/local/lib/libcarbon-collect-19.so \
+++               -Xclang /usr/local/lib64/libcarbon-collect-23.so \
+ +               -Xclang -add-plugin \
+ +               -Xclang carbon-collect \
+ +               -Xclang -plugin-arg-carbon-collect \
+diff --git a/patches/qemu.gentoo.diff b/patches/qemu.gentoo.diff
+new file mode 100644
+index 00000000..0d0aeceb
+--- /dev/null
++++ b/patches/qemu.gentoo.diff
+@@ -0,0 +1,129 @@
++diff --git a/meson.build b/meson.build
++index 2d87d1db69..c27925fc43 100644
++--- a/meson.build
+++++ b/meson.build
++@@ -560,58 +560,58 @@ if get_option('safe_stack') != not cc.compiles(safe_stack_probe)
++     error(get_option('safe_stack') \
++           ? 'SafeStack not supported by your compiler' \
++           : 'Cannot disable SafeStack')
++   endif
++   qemu_cflags += safe_stack_arg
++   qemu_ldflags += safe_stack_arg
++ endif
++ if get_option('safe_stack') and coroutine_backend != 'ucontext'
++   error('SafeStack is only supported with the ucontext coroutine backend')
++ endif
++ 
++ if get_option('asan')
++   if cc.has_argument('-fsanitize=address')
++     qemu_cflags = ['-fsanitize=address'] + qemu_cflags
++     qemu_ldflags = ['-fsanitize=address'] + qemu_ldflags
++   else
++     error('Your compiler does not support -fsanitize=address')
++   endif
++ endif
++ 
++-if get_option('ubsan')
++-  # Detect static linking issue with ubsan:
++-  # https://gcc.gnu.org/bugzilla/show_bug.cgi?id=84285
++-  if cc.links('int main(int argc, char **argv) { return argc + 1; }',
++-              args: [qemu_ldflags, '-fsanitize=undefined'])
++-    qemu_cflags += ['-fsanitize=undefined']
++-    qemu_ldflags += ['-fsanitize=undefined']
++-
++-    # Suppress undefined behaviour from function call to mismatched type.
++-    # In addition, tcg prologue does not emit function type prefix
++-    # required by function call sanitizer.
++-    if cc.has_argument('-fno-sanitize=function')
++-      qemu_cflags += ['-fno-sanitize=function']
++-    endif
++-  else
++-    error('Your compiler does not support -fsanitize=undefined')
++-  endif
++-endif
+++#if get_option('ubsan')
+++#  # Detect static linking issue with ubsan:
+++#  # https://gcc.gnu.org/bugzilla/show_bug.cgi?id=84285
+++#  if cc.links('int main(int argc, char **argv) { return argc + 1; }',
+++#              args: [qemu_ldflags, '-fsanitize=undefined'])
+++#    qemu_cflags += ['-fsanitize=undefined']
+++#    qemu_ldflags += ['-fsanitize=undefined']
+++#
+++#    # Suppress undefined behaviour from function call to mismatched type.
+++#    # In addition, tcg prologue does not emit function type prefix
+++#    # required by function call sanitizer.
+++#    if cc.has_argument('-fno-sanitize=function')
+++#      qemu_cflags += ['-fno-sanitize=function']
+++#    endif
+++#  else
+++#    error('Your compiler does not support -fsanitize=undefined')
+++#  endif
+++#endif
++ 
++ # Thread sanitizer is, for now, much noisier than the other sanitizers;
++ # keep it separate until that is not the case.
++ if get_option('tsan')
++   if get_option('asan') or get_option('ubsan')
++     error('TSAN is not supported with other sanitizers')
++   endif
++   if not cc.has_function('__tsan_create_fiber',
++                          args: '-fsanitize=thread',
++                          prefix: '#include <sanitizer/tsan_interface.h>')
++     error('Cannot enable TSAN due to missing fiber annotation interface')
++   endif
++   tsan_warn_suppress = []
++   # gcc (>=11) will report constructions not supported by tsan:
++   # "error: ‘atomic_thread_fence’ is not supported with ‘-fsanitize=thread’"
++   # https://gcc.gnu.org/gcc-11/changes.html
++   # However, clang does not support this warning and this triggers an error.
++   if cc.has_argument('-Wno-tsan')
++     tsan_warn_suppress = ['-Wno-tsan']
++   endif
++@@ -714,45 +714,45 @@ hardening_flags = [
++ # Zero out registers used during a function call
++ # upon its return. This makes it harder to assemble
++ # ROP gadgets into something usable
++ #
++ # NB: Clang 17 is broken and SEGVs
++ # https://github.com/llvm/llvm-project/issues/75168
++ if cc.compiles('extern struct { void (*cb)(void); } s; void f(void) { s.cb(); }',
++                name: '-fzero-call-used-regs=used-gpr',
++                args: ['-O2', '-fzero-call-used-regs=used-gpr'])
++     hardening_flags += '-fzero-call-used-regs=used-gpr'
++ endif
++ 
++ qemu_common_flags += cc.get_supported_arguments(hardening_flags)
++ 
++ add_global_arguments(qemu_common_flags, native: false, language: all_languages)
++ add_global_link_arguments(qemu_ldflags, native: false, language: all_languages)
++ 
++ if get_option('jove_helpers')
++   c_compiler = meson.get_compiler('c')
++   if c_compiler.get_id() == 'clang' and c_compiler.compiles('''
++-      # if __clang_major__ != 19
+++      # if __clang_major__ == 16
++       #  error
++       # endif''')
++     add_global_arguments('-Xclang', '-load', \
++-                         '-Xclang', '/usr/local/lib/libcarbon-collect-19.so', \
+++                         '-Xclang', '/usr/local/lib64/libcarbon-collect-23.so', \
++                          '-Xclang', '-add-plugin', \
++                          '-Xclang', 'carbon-collect', \
++                          '-Xclang', '-plugin-arg-carbon-collect', \
++                          '-Xclang', meson.source_root(), \
++                          '-Xclang', '-plugin-arg-carbon-collect', \
++                          '-Xclang', meson.current_build_dir(), language : 'c')
++   endif
++   add_global_arguments('-gdwarf-4', language : 'c')
++   add_global_arguments('-mllvm', '-trap-unreachable', language : 'c')
++   add_global_arguments('-DHW_POISON_H', language : 'c')
++ endif
++ 
++ # Collect warning flags we want to set, sorted alphabetically
++ warn_flags = [
++   # First enable interesting warnings
++   '-Wempty-body',
++   '-Wendif-labels',
++   '-Wexpansion-to-defined',
++   '-Wformat-security',
++   '-Wformat-y2k',
+diff --git a/scripts/build/build_all.sh b/scripts/build/build_all.sh
+index fe8962d1..bc1a164e 100755
+--- a/scripts/build/build_all.sh
++++ b/scripts/build/build_all.sh
+@@ -21,11 +21,11 @@ export hostarch
+ 
+ all_archs=("$hostarch")
+ 
+-for arch in i386 x86_64 aarch64 mipsel mips64el ; do
+-  if [ "$arch" != "$hostarch" ]; then
+-    all_archs+=("$arch")
+-  fi
+-done
++#for arch in i386 x86_64 aarch64 mipsel mips64el ; do
++#  if [ "$arch" != "$hostarch" ]; then
++#    all_archs+=("$arch")
++#  fi
++#done
+ 
+ export all_archs
+ 
+diff --git a/scripts/build/build_llvm.sh b/scripts/build/build_llvm.sh
+index 26abaeb2..5585abf2 100755
+--- a/scripts/build/build_llvm.sh
++++ b/scripts/build/build_llvm.sh
+@@ -328,8 +328,11 @@ ourcflags+=(-gdwarf-4)
+ 
+ if [ -n "$release" ]; then
+   ourcflags+=(-DNDEBUG)
++  ourcflags+=(-DBOOST_DISABLE_ASSERTS)
+ fi
+ 
++ourcflags+=(-fexperimental-library)
++
+ cmake_args+=(
+   -D "CMAKE_C_FLAGS_${cmake_build_type^^}=${ourcflags[*]}"
+   -D "CMAKE_CXX_FLAGS_${cmake_build_type^^}=${ourcflags[*]}"
+diff --git a/scripts/build/carbon-copy/build.sh b/scripts/build/carbon-copy/build.sh
+new file mode 100755
+index 00000000..353fac61
+--- /dev/null
++++ b/scripts/build/carbon-copy/build.sh
+@@ -0,0 +1,17 @@
++#!/bin/bash
++set -e
++set -o pipefail
++set -x
++
++if [ ! -f build.ninja ]; then
++
++CC=clang CXX=clang++ cmake -G Ninja \
++    -D CMAKE_BUILD_TYPE=RelWithDebInfo \
++    -D LLVM_DIR=/usr/lib/llvm-23/lib/cmake/llvm \
++    -D BOOST_ROOT=/home/aoto/jove/boost \
++    -D LLVM_ENABLE_ASSERTIONS=ON -S $(pwd)/.. -B $(pwd)
++
++fi
++
++ninja
++sudo ninja install
+diff --git a/scripts/build/cmds/carbon-copy.sh b/scripts/build/cmds/carbon-copy.sh
+index 058531e3..dc088468 100644
+--- a/scripts/build/cmds/carbon-copy.sh
++++ b/scripts/build/cmds/carbon-copy.sh
+@@ -1,5 +1,5 @@
+ #!/bin/false
+ 
+-thedir="build19"
++thedir="build"
+ 
+-cmds+=("pushd \"$carbc_path\" && mkdir -p $thedir && cd $thedir && retry \"$build_scripts_path/carbon-copy/build19.sh\" && popd")
++cmds+=("pushd \"$carbc_path\" && mkdir -p $thedir && cd $thedir && retry \"$build_scripts_path/carbon-copy/build.sh\" && popd")
+diff --git a/scripts/build/cmds/llknife.16.sh b/scripts/build/cmds/llknife.16.sh
+new file mode 100644
+index 00000000..667a19d4
+--- /dev/null
++++ b/scripts/build/cmds/llknife.16.sh
+@@ -0,0 +1,5 @@
++#!/bin/false
++
++thedir="build16"
++
++cmds+=("pushd \"$llknife_path\" && mkdir -p $thedir && cd $thedir && retry \"$build_scripts_path/llknife/build.16.sh\" && popd")
+diff --git a/scripts/build/cmds/llvm.sh b/scripts/build/cmds/llvm.sh
+index c65c77f4..31706c93 100644
+--- a/scripts/build/cmds/llvm.sh
++++ b/scripts/build/cmds/llvm.sh
+@@ -5,11 +5,11 @@ for arch in "${all_archs[@]}"; do
+   target="$arch"
+   cross=""
+ 
+-  if [ "$arch" = "$hostarch" ]; then
+-    target="all"
+-  else
+-    cross=" -C"
+-  fi
++# if [ "$arch" = "$hostarch" ]; then
++#   target="all"
++# else
++#   cross=" -C"
++# fi
+ 
+   cmds+=("pushd \"$llvm_path\" && mkdir -p $thedir && cd $thedir && retry \"$build_scripts_path/build_llvm.sh -a ${arch} -t ${target} -A -F${cross}\" && popd")
+ done
+diff --git a/scripts/build/llknife/build.16.sh b/scripts/build/llknife/build.16.sh
+new file mode 100755
+index 00000000..782eb84e
+--- /dev/null
++++ b/scripts/build/llknife/build.16.sh
+@@ -0,0 +1,15 @@
++#!/bin/bash
++set -e 
++set -o pipefail
++set -x
++
++llknife_build_scripts_path=$(cd "$(dirname -- "$0")"; pwd)
++
++if [ ! -f build.ninja ]; then
++
++CC=clang CXX=clang++ LDFLAGS="-fuse-ld=lld" cmake -G Ninja -D CMAKE_BUILD_TYPE=RelWithDebInfo -D LLVM_ENABLE_ASSERTIONS=ON -D LLVM_DIR=$llknife_build_scripts_path/../../../llvm-project/build/llvm/lib/cmake/llvm -S $(pwd)/.. -B $(pwd)
++
++fi
++
++ninja
++sudo ninja install
+diff --git a/scripts/gdb/jove_unwind.py b/scripts/gdb/jove_unwind.py
+index 663763c4..38074c17 100644
+--- a/scripts/gdb/jove_unwind.py
++++ b/scripts/gdb/jove_unwind.py
+@@ -39,7 +39,7 @@ class JoveUnwindCommand(gdb.Command):
+ 
+                         if not use_addr2line:
+                             completedProcess = subprocess.run(\
+-                                ["llvm-symbolizer-16",\
++                                ["llvm-symbolizer",\
+                                 "--print-address",\
+                                 "--output-style=GNU",\
+                                 "--pretty-print",\
