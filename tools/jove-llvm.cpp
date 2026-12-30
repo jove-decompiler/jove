@@ -274,9 +274,10 @@ int LLVMTool::Run(void) {
 
   analyzer_options.ForCBE = options.ForCBE; // XXX
 
-  tcg_t<typename llvm_t<IsToolMT, IsToolMinSize>::section_extra_t> tcg;
-  tcg_helpers_t helpers(tcg, SafeContext, analyzer_options);
+  tcg_helpers_t helpers(SafeContext, analyzer_options);
 
+  {
+  tcg_t<> tcg;
   for (const std::string &PinnedGlobalName : opts.PinnedGlobals) {
     int idx = tcg.tcg_index_of_named_global(PinnedGlobalName.c_str());
     if (idx < 0)
@@ -285,11 +286,11 @@ int LLVMTool::Run(void) {
     tcg_global_set_set(analyzer_options.PinnedEnvGlbs, idx);
     tcg_global_set_set(options.PinnedEnvGlbs, idx); /* FIXME */
   }
+  }
 
   llvm_t llvm(jv,
               options,
               analyzer_options,
-              tcg,
               helpers,
               disas,
               locator());

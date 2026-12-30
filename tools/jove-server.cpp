@@ -426,7 +426,7 @@ int ServerTool::ConnectionProc(const ConnectionProcArgs &args) {
 
   auto run = [&]<bool MT, bool MinSize>(void) -> void {
     tcg_t<> tcg;
-    tcg_helpers_t helpers(tcg, SafeContext, analyzer_options);
+    tcg_helpers_t helpers(SafeContext, analyzer_options);
 
     bool IsCOFF = false;
 
@@ -469,7 +469,7 @@ int ServerTool::ConnectionProc(const ConnectionProcArgs &args) {
     fs::create_directory(sysroot_dir);
 
     rc = ({
-    recompiler_t recompiler(jv, recompiler_options, tcg, helpers, disas, locator());
+    recompiler_t recompiler(jv, recompiler_options, helpers, disas, locator());
     recompiler.go();
     });
 

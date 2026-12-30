@@ -9,26 +9,28 @@
 #include <sstream>
 #include <string>
 #include <llvm/Support/raw_ostream.h>
+#include <boost/lockfree/queue.hpp>
 
 extern "C" void tcg_dump_ops(TCGContext *s, FILE *f, bool have_prefs);
 extern "C" void tcg_register_thread(void);
+extern "C" struct CPUState *jv_new_cpu_state(void);
+extern "C" struct TCGContext *jv_new_tcg_ctx(void);
 
-// using thread-local variables is an easy fix but a lesser fix FIXME
-static __THREAD_IF_WE_ARE_MT jove::tiny_code_generator_base_t::context_t *_ctx = nullptr;
-static __THREAD_IF_WE_ARE_MT jove::tiny_code_generator_base_t::g2h_t _g2h =
-    [](uint64_t) -> void * { return NULL; };
+extern "C" void *_jv_g2h(uint64_t Addr, CPUState *cs) {
+  if (unlikely(!cs))
+    return nullptr;
 
-extern "C" void *_jv_g2h(uint64_t Addr) {
-  return const_cast<void *>(_g2h(Addr));
+  auto *const pjctx = (jove::tiny_code_generator_base_t::jctx_t *)cs->pjctx;
+  assert(pjctx);
+  auto &jctx = *pjctx;
+  return const_cast<void *>(jctx.g2h(Addr));
 }
 
 #define ____ti____(ctx_nm, ti_nm)                                              \
-  jove::tiny_code_generator_base_t::context_t *const __pctx = ::_ctx;          \
-  assert(__pctx);                                                              \
-  jove::tiny_code_generator_base_t::context_t &ctx_nm = *__pctx;               \
+  auto &ctx_nm = *((jove::tiny_code_generator_base_t::jctx_t *)pjctx);         \
   jove::terminator_info_t &ti_nm = ctx_nm.ti
 
-extern "C" void jv_term_is_cond_jump(uint64_t Target, uint64_t NextPC) {
+extern "C" void jv_term_is_cond_jump(void *pjctx, uint64_t Target, uint64_t NextPC) {
   ____ti____(ctx, ti);
 
   ti.Type = jove::TERMINATOR::CONDITIONAL_JUMP;
@@ -36,7 +38,7 @@ extern "C" void jv_term_is_cond_jump(uint64_t Target, uint64_t NextPC) {
   ti._conditional_jump.NextPC = NextPC;
 }
 
-extern "C" void jv_term_is_string_op(void) {
+extern "C" void jv_term_is_string_op(void *pjctx) {
   ____ti____(ctx, ti);
 
 #if defined(TARGET_X86_64) || defined(TARGET_I386)
@@ -46,33 +48,33 @@ extern "C" void jv_term_is_string_op(void) {
 #endif
 }
 
-extern "C" void jv_term_is_uncond_jump(uint64_t Target) {
+extern "C" void jv_term_is_uncond_jump(void *pjctx, uint64_t Target) {
   ____ti____(ctx, ti);
 
   ti.Type = jove::TERMINATOR::UNCONDITIONAL_JUMP;
   ti._unconditional_jump.Target = Target;
 }
 
-extern "C" void jv_term_is_ind_call(uint64_t NextPC) {
+extern "C" void jv_term_is_ind_call(void *pjctx, uint64_t NextPC) {
   ____ti____(ctx, ti);
 
   ti.Type = jove::TERMINATOR::INDIRECT_CALL;
   ti._indirect_call.NextPC = NextPC;
 }
 
-extern "C" void jv_term_is_ind_jump(void) {
+extern "C" void jv_term_is_ind_jump(void *pjctx) {
   ____ti____(ctx, ti);
 
   ti.Type = jove::TERMINATOR::INDIRECT_JUMP;
 }
 
-extern "C" void jv_term_is_return(void) {
+extern "C" void jv_term_is_return(void *pjctx) {
   ____ti____(ctx, ti);
 
   ti.Type = jove::TERMINATOR::RETURN;
 }
 
-extern "C" void jv_term_is_call(uint64_t Target, uint64_t NextPC) {
+extern "C" void jv_term_is_call(void *pjctx, uint64_t Target, uint64_t NextPC) {
   ____ti____(ctx, ti);
 
   ti.Type = jove::TERMINATOR::CALL;
@@ -80,7 +82,7 @@ extern "C" void jv_term_is_call(uint64_t Target, uint64_t NextPC) {
   ti._call.NextPC = NextPC;
 }
 
-extern "C" void jv_term_is_none(uint64_t NextPC) {
+extern "C" void jv_term_is_none(void *pjctx, uint64_t NextPC) {
   ____ti____(ctx, ti);
 
   ti.Type = jove::TERMINATOR::NONE;
@@ -88,61 +90,61 @@ extern "C" void jv_term_is_none(uint64_t NextPC) {
   ti.Addr = 0;
 }
 
-extern "C" void jv_term_is_unreachable(void) {
+extern "C" void jv_term_is_unreachable(void *pjctx) {
   ____ti____(ctx, ti);
 
   ti.Type = jove::TERMINATOR::UNREACHABLE;
 }
 
-extern "C" bool jv_is_term_unknown(void) {
+extern "C" bool jv_is_term_unknown(void *pjctx) {
   ____ti____(ctx, ti);
 
   return ti.Type == jove::TERMINATOR::UNKNOWN;
 }
 
-extern "C" uint64_t jv_get_end_pc(void) {
+extern "C" uint64_t jv_get_end_pc(void *pjctx) {
   ____ti____(ctx, ti);
 
   return ctx.end_pc;
 }
 
-extern "C" void jv_term_addr_is(uint64_t Addr) {
+extern "C" void jv_term_addr_is(void *pjctx, uint64_t Addr) {
   ____ti____(ctx, ti);
 
   ti.Addr = Addr;
 }
 
-extern "C" bool jv_is_term_ind_call(void) {
+extern "C" bool jv_is_term_ind_call(void *pjctx) {
   ____ti____(ctx, ti);
 
   return ti.Type == jove::TERMINATOR::INDIRECT_CALL;
 }
 
-extern "C" bool jv_is_term_call(void) {
+extern "C" bool jv_is_term_call(void *pjctx) {
   ____ti____(ctx, ti);
 
   return ti.Type == jove::TERMINATOR::CALL;
 }
 
-extern "C" void jv_ind_call_term_next_pc_is(uint64_t NextPC) {
+extern "C" void jv_ind_call_term_next_pc_is(void *pjctx, uint64_t NextPC) {
   ____ti____(ctx, ti);
 
   ti._indirect_call.NextPC = NextPC;
 }
 
-extern "C" void jv_call_term_next_pc_is(uint64_t NextPC) {
+extern "C" void jv_call_term_next_pc_is(void *pjctx, uint64_t NextPC) {
   ____ti____(ctx, ti);
 
   ti._call.NextPC = NextPC;
 }
 
-extern "C" void jv_set_end_pc(uint64_t EndPC) {
+extern "C" void jv_set_end_pc(void *pjctx, uint64_t EndPC) {
   ____ti____(ctx, ti);
 
   ctx.end_pc = EndPC;
 }
 
-extern "C" void jv_illegal_op(uint64_t PC) {
+extern "C" void jv_illegal_op(void *pjctx, uint64_t PC) {
   ____ti____(ctx, ti);
 
   ti.Addr = ~0UL;
@@ -195,23 +197,8 @@ static void run_all_qemu_ctors(void) {
 }
 #endif
 
-TCGContext *get_tcg_context(void) {
-  // FIXME ideally we don't have to rely on thread-local variables.
-  static __THREAD_IF_WE_ARE_MT bool _Done = false;
-
-  if (!_Done) {
-    _Done = true;
-    tcg_register_thread();
-  }
-
-  TCGContext *const s = tcg_ctx;
-  assert(s);
-
-  return s;
-}
-
 int tiny_code_generator_base_t::tcg_index_of_named_global(const char *name) {
-  TCGContext *const s = get_tcg_context();
+  TCGContext *const s = this->ps;
   assert(s);
 
   for (int i = 0; i < s->nb_globals; i++) {
@@ -223,7 +210,7 @@ int tiny_code_generator_base_t::tcg_index_of_named_global(const char *name) {
 }
 
 const char *tiny_code_generator_base_t::tcg_name_of_global(unsigned glb) {
-  TCGContext *const s = get_tcg_context();
+  TCGContext *const s = this->ps;
   assert(s);
 
   assert(glb < s->nb_globals);
@@ -238,55 +225,90 @@ static const uint8_t starter_bin_bytes[] = {
 #include "qemu-starter.inc"
 };
 
-static CPUState *get_cpu_state(void) {
-  (void)get_tcg_context();
-
-  return thread_cpu;
-}
+static constexpr unsigned initial_pool_count = 32;
+static boost::lockfree::queue<struct CPUState *> cpu_state_pool(initial_pool_count);
+static boost::lockfree::queue<struct TCGContext *> tcg_ctx_pool(initial_pool_count);
 
 tiny_code_generator_base_t::tiny_code_generator_base_t() {
-  static std::mutex mtx;
-  static bool _Done = false;
+  static std::atomic<bool> _QEMU_Initialized = false;
+  if (!unlikely(_QEMU_Initialized.load(std::memory_order_acquire))) {
+    static std::mutex mtx;
+    std::unique_lock<std::mutex> lck(mtx); /* release semantics */
 
-  std::unique_lock<std::mutex> lck(mtx);
-
-  if (!_Done) {
-    _Done = true;
-
+    if (!_QEMU_Initialized.load(std::memory_order_relaxed)) {
 #if 0
-    run_all_qemu_ctors();
+      run_all_qemu_ctors();
 #endif
 
-    temp_exe the_exe(&starter_bin_bytes[0], sizeof(starter_bin_bytes),
-                     "qemu-starter-" TARGET_ARCH_NAME);
-    the_exe.store();
+      temp_exe the_exe(&starter_bin_bytes[0], sizeof(starter_bin_bytes),
+                       "qemu-starter-" TARGET_ARCH_NAME);
+      the_exe.store();
 
-    ::jv_init_libqemu(the_exe.path().c_str());
+      ::jv_init_libqemu(the_exe.path().c_str());
+
+      for (unsigned i = 0; i < initial_pool_count; ++i) {
+        auto *const pcs_ = jv_new_cpu_state();
+        if (unlikely(!cpu_state_pool.unsynchronized_push(pcs_)))
+          free(pcs_);
+      }
+      for (unsigned i = 0; i < initial_pool_count; ++i) {
+        auto *const ps_ = jv_new_tcg_ctx();
+        if (unlikely(!tcg_ctx_pool.unsynchronized_push(ps_)))
+          free(ps_);
+      }
+
+      _QEMU_Initialized.store(true, std::memory_order_release);
+    }
   }
+
+  struct CPUState *pcs_ = nullptr;
+  if (!cpu_state_pool.pop(pcs_))
+    pcs_ = jv_new_cpu_state();
+  this->pcs = pcs_;
+
+  struct TCGContext *ps_ = nullptr;
+  if (!tcg_ctx_pool.pop(ps_))
+    ps_ = jv_new_tcg_ctx();
+  this->ps = ps_;
+}
+
+tiny_code_generator_base_t::~tiny_code_generator_base_t() {
+  struct CPUState *const pcs_ = std::exchange(this->pcs, nullptr);
+  struct TCGContext *const ps_ = std::exchange(this->ps, nullptr);
+
+  if (!cpu_state_pool.push(pcs_))
+    ;
+//  free(pcs_);
+
+  if (!tcg_ctx_pool.push(ps_))
+;
+//  free(ps_);
 }
 
 void tiny_code_generator_base_t::dump_ops(FILE *out) {
-  tcg_dump_ops(get_tcg_context(), out, false);
+  tcg_dump_ops(this->ps, out, false);
 }
 
 std::pair<unsigned, terminator_info_t>
-tiny_code_generator_base_t::do_translate(context_t &ctx, g2h_t g2h,
+tiny_code_generator_base_t::do_translate(jctx_t &jctx,
                                          uint64_t pc,
                                          uint64_t pc_end) {
-  TCGContext *const s = get_tcg_context();
-  assert(s);
+  struct TCGContext &s = *this->ps;
+  struct CPUState &cs  = *this->pcs;
 
-  CPUState *const cs = get_cpu_state();
-  assert(cs);
-  cs->tcg_cflags |= CF_PARALLEL; /* XXX */
+  cs.pjctx = &jctx;
+  cs.pjs   = &s;
+
+  cs.tcg_cflags |= CF_PARALLEL; /* XXX */
 
   unsigned tb_size = 0;
 
-  auto &ti = ctx.ti;
+  auto &ti = jctx.ti;
 
   int max_insns = 40;
   TranslationBlock tb;
 
+#if 0
 #ifndef NDEBUG
   //
   // catch bugs
@@ -296,44 +318,53 @@ tiny_code_generator_base_t::do_translate(context_t &ctx, g2h_t g2h,
   else
     memset(&tb, 0x00, sizeof(tb));
 #endif
+#endif
 
   //
   // see tb_gen_code() in qemu/accel/tcg/translate-all.c
   //
   {
-    TCGTBCPUState s = cs->cc->tcg_ops->get_tb_cpu_state(cs);
+    TCGTBCPUState TBCPUState = cs.cc->tcg_ops->get_tb_cpu_state(&cs);
 
-    s.cflags |= CF_PARALLEL;
+    TBCPUState.cflags |= CF_PARALLEL;
 
-    tb.cs_base = s.cs_base;
-    tb.flags = s.flags;
-    tb.cflags = s.flags;
+    tb.cs_base = TBCPUState.cs_base;
+    tb.flags   = TBCPUState.flags;
+    tb.cflags  = TBCPUState.flags;
   }
 
   tb.cflags |= CF_NOIRQ;
 
-  s->cpu = cs;
-  s->gen_tb = &tb;
-  s->addr_type = sizeof(taddr_t) == 4 ? TCG_TYPE_I32 : TCG_TYPE_I64;
-  s->guest_mo = cs->cc->tcg_ops->guest_default_memory_order;
+  s.cpu = &cs;
+  s.gen_tb = &tb;
+  s.addr_type = sizeof(taddr_t) == 4 ? TCG_TYPE_I32 : TCG_TYPE_I64;
+  s.guest_mo = cs.cc->tcg_ops->guest_default_memory_order;
 
   tb.itree.start = pc & JOVE_PAGE_MASK;
   tb.itree.last = -1;
 
-  ctx.end_pc = pc_end;
+  jctx.end_pc = pc_end;
 
-  jv_tcg_func_start(s);
+  jv_tcg_func_start(&s);
 
-  ::_ctx = &ctx;
-  ::_g2h = g2h;
-  cs->cc->tcg_ops->translate_code(cs, &tb, &max_insns, pc, _jv_g2h(pc));
+  {
+    TCGContext *const pprevs = std::exchange(::tcg_ctx, &s);
+    CPUState *const pprevcs = std::exchange(::thread_cpu, &cs);
+
+    BOOST_SCOPE_DEFER [&] {
+      ::tcg_ctx = pprevs;
+      ::thread_cpu = pprevcs;
+    };
+
+    cs.cc->tcg_ops->translate_code(&cs, &tb, &max_insns, pc, const_cast<void *>(jctx.g2h(pc)));
+  }
 
   tb_size = tb.size;
   assert(tb_size != 0);
 
 #if 0
-  tcg_temp_ebb_reset_freed(s);
-  tcg_optimize(s);
+  tcg_temp_ebb_reset_freed(&s);
+  tcg_optimize(&s);
 #endif
 
 #if defined(TARGET_MIPS32) || defined(TARGET_MIPS64)
@@ -389,6 +420,8 @@ tiny_code_generator_base_t::do_translate(context_t &ctx, g2h_t g2h,
 
 std::pair<tcg_global_set_t, tcg_global_set_t>
 tiny_code_generator_base_t::analyze_operation(tcg_helpers_t &helpers, void *op_) {
+  struct TCGContext &s = *this->ps;
+
   TCGOp *op = (TCGOp *)op_;
   const TCGOpcode opc = op->opc;
 
@@ -407,7 +440,7 @@ tiny_code_generator_base_t::analyze_operation(tcg_helpers_t &helpers, void *op_)
     TCGHelperInfo &HelperInfo = *pHelperInfo;
 
     const tcg_helper_t &hf = helpers.lookup(
-        HelperInfo, op, false /* IsCOFF (does not affect analysis result) */);
+        s, HelperInfo, op, false /* IsCOFF (does not affect analysis result) */);
 
     iglbs = hf.Analysis.InGlbs;
     oglbs = hf.Analysis.OutGlbs;
@@ -422,7 +455,7 @@ tiny_code_generator_base_t::analyze_operation(tcg_helpers_t &helpers, void *op_)
     if (ts->kind != TEMP_GLOBAL)
       continue;
 
-    unsigned glb_idx = temp_idx(ts);
+    unsigned glb_idx = (ts - &s.temps[0]);
     if (glb_idx == tcg_env_index)
       continue;
 
@@ -434,7 +467,7 @@ tiny_code_generator_base_t::analyze_operation(tcg_helpers_t &helpers, void *op_)
     if (ts->kind != TEMP_GLOBAL)
       continue;
 
-    unsigned glb_idx = temp_idx(ts);
+    unsigned glb_idx = (ts - &s.temps[0]);
     if (glb_idx == tcg_env_index)
       continue;
 
@@ -445,7 +478,7 @@ tiny_code_generator_base_t::analyze_operation(tcg_helpers_t &helpers, void *op_)
 }
 
 void tiny_code_generator_base_t::for_each_operation(std::function<void(void *)> proc) {
-  TCGContext *const s = get_tcg_context();
+  TCGContext *const s = this->ps;
 
   TCGOp *op;
   QTAILQ_FOREACH(op, &s->ops, link) { proc(op); }

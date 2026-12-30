@@ -490,7 +490,7 @@ int LoopTool::Run(void) {
   disas_t disas;
   SafeLLVMContext SafeContext;
 
-  tcg_helpers_t helpers(tcg, SafeContext, analyzer_options);
+  tcg_helpers_t helpers(SafeContext, analyzer_options);
 
   analyzer_t analyzer(analyzer_options,
                       SafeContext,
@@ -499,7 +499,6 @@ int LoopTool::Run(void) {
 
   recompiler_t recompiler(jv,
                           recompiler_options,
-                          tcg,
                           helpers,
                           disas,
                           locator());

@@ -118,6 +118,11 @@ struct llvm_t {
 
   tcg_t<section_extra_t> tcg;
 
+  struct TCGContext &s;
+
+  unsigned temp_idx(const struct TCGTemp *ts) const;
+  const char *name_of_global_for_offset(unsigned off) const;
+
   SafeLLVMContext &SafeContext;
   llvm::LLVMContext &Context;
 
@@ -465,18 +470,16 @@ struct llvm_t {
   uint64_t lstaddr = 0;    /* FIXME? !MT-safe */
 
 public:
-  template <typename other_extra_t>
   llvm_t(const jv_t &jv,
          llvm_options_t &options,
          analyzer_options_t &analyzer_options,
-         tcg_t<other_extra_t> &tcg,
          tcg_helpers_t &helpers_,
          disas_t &disas,
          locator_t &locator_)
     : jv(jv),
       options(options),
       analyzer_options(analyzer_options),
-      tcg(std::move(tcg)),
+      s(*tcg.ps),
       SafeContext(helpers_.SafeContext),
       Context(SafeContext.Context),
       helpers(helpers_),

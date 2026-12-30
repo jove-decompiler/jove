@@ -111,8 +111,7 @@ class AnalyzeTool : public JVTool<ToolKind::Standard> {
 public:
   AnalyzeTool()
       : opts(JoveCategory),
-        helpers(tcg,
-                SafeContext,
+        helpers(SafeContext,
                 analyzer_options),
         analyzer(analyzer_options,
                  SafeContext,

@@ -105,8 +105,6 @@ using llvm::WithColor;
 
 namespace jove {
 
-TCGContext *get_tcg_context(void); /* FIXME */
-
 typedef boost::format fmt;
 
 #define WARN()                                                                 \
@@ -143,7 +141,8 @@ static llvm::IntegerType *TypeOfTCGType(llvm::LLVMContext &Context,
   return llvm::Type::getIntNTy(Context, bitsOfTCGType(ty));
 }
 
-static const char *name_of_global_for_offset(unsigned off) {
+template <bool MT, bool MinSize>
+const char *llvm_t<MT, MinSize>::name_of_global_for_offset(unsigned off) const {
   if (!(off < sizeof(tcg_global_by_offset_lookup_table)) ||
       tcg_global_by_offset_lookup_table[off] == 0xff) {
     return nullptr;
@@ -152,16 +151,19 @@ static const char *name_of_global_for_offset(unsigned off) {
   unsigned glb =
       static_cast<unsigned>(tcg_global_by_offset_lookup_table[off]);
 
-  TCGTemp *ts = &get_tcg_context()->temps[glb];
+  TCGTemp *ts = &s.temps[glb];
   assert(ts->kind == TEMP_GLOBAL);
   return ts->name;
 }
 
 template <bool MT, bool MinSize>
-llvm::IntegerType *llvm_t<MT, MinSize>::TypeOfTCGGlobal(unsigned glb) {
-  TCGContext *s = get_tcg_context();
+unsigned llvm_t<MT, MinSize>::temp_idx(const struct TCGTemp *ts) const {
+  return ts - &s.temps[0];
+}
 
-  return TypeOfTCGType(Context, s->temps[glb].type);
+template <bool MT, bool MinSize>
+llvm::IntegerType *llvm_t<MT, MinSize>::TypeOfTCGGlobal(unsigned glb) {
+  return TypeOfTCGType(Context, s.temps[glb].type);
 }
 
 static bool AnalyzeHelper(const llvm::Function &F,
@@ -288,7 +290,8 @@ llvm::Function &tcg_helper_t::CloneInto(llvm::Module &Module) const {
   return *pFunc;
 }
 
-const tcg_helper_t &tcg_helpers_t::lookup(TCGHelperInfo &Info,
+const tcg_helper_t &tcg_helpers_t::lookup(struct TCGContext &s,
+                                          TCGHelperInfo &Info,
                                           void *op,
                                           bool IsCOFF) {
   const unsigned Number = Info.number;
@@ -340,10 +343,10 @@ const tcg_helper_t &tcg_helpers_t::lookup(TCGHelperInfo &Info,
     TCGArg *const inputs_beg = &((TCGOp *)op)->args[nb_oargs + 0];
     TCGArg *const inputs_end = &((TCGOp *)op)->args[nb_oargs + nb_iargs];
 
-    TCGArg *it = std::find_if(inputs_beg, inputs_end, [](TCGArg arg) -> bool {
+    TCGArg *it = std::find_if(inputs_beg, inputs_end, [&](TCGArg arg) -> bool {
       TCGTemp *const ts = arg_temp(arg);
       assert(ts);
-      return temp_idx(ts) == tcg_env_index;
+      return (ts - &s.temps[0]) == tcg_env_index;
     });
 
     if (it != inputs_end)
@@ -2386,7 +2389,7 @@ llvm::FunctionType *llvm_t<MT, MinSize>::FunctionTypeOfArgsAndRets(tcg_global_se
                    argTypes.begin(),
                    [&](unsigned glb) -> llvm::Type * {
                      return llvm::Type::getIntNTy(
-                         Context, bitsOfTCGType(get_tcg_context()->temps[glb].type));
+                         Context, bitsOfTCGType(s.temps[glb].type));
                    });
   }
 
@@ -2400,14 +2403,14 @@ llvm::FunctionType *llvm_t<MT, MinSize>::FunctionTypeOfArgsAndRets(tcg_global_se
       retTy = VoidType();
     } else if (glbv.size() == 1) {
       retTy = llvm::Type::getIntNTy(
-          Context, bitsOfTCGType(get_tcg_context()->temps[glbv.front()].type));
+          Context, bitsOfTCGType(s.temps[glbv.front()].type));
     } else {
       std::vector<llvm::Type *> retTypes;
       retTypes.resize(glbv.size());
       std::transform(glbv.begin(), glbv.end(), retTypes.begin(),
                      [&](unsigned glb) -> llvm::Type * {
                        return llvm::Type::getIntNTy(
-                           Context, bitsOfTCGType(get_tcg_context()->temps[glb].type));
+                           Context, bitsOfTCGType(s.temps[glb].type));
                      });
 
       retTy = llvm::StructType::get(Context, retTypes);
@@ -2507,9 +2510,18 @@ llvm_t<MT, MinSize>::CreateFunction(const function_t &f) {
 
       unsigned i = 0;
       for (llvm::Argument &A : F->args()) {
-        std::string name = options.ForCBE ? "_" : "";
-        name.append(get_tcg_context()->temps[glbv.at(i)].name);
-        A.setName(name);
+        unsigned glb = glbv.at(i);
+        aassert_msg(glb < tcg_num_globals, [&](void) -> std::string { return std::to_string(glb); });
+
+        const char *name = s.temps[glb].name;
+        aassert_msg(name, [&](void) -> std::string { return std::to_string(glb); });
+
+        std::string the_name;
+        if (options.ForCBE)
+          the_name.push_back('_');
+        the_name.append(name);
+
+        A.setName(the_name);
         ++i;
       }
     }
@@ -2552,7 +2564,7 @@ llvm_t<MT, MinSize>::CreateFunction(const function_t &f) {
       unsigned i = 0;
       for (llvm::Argument &A : adapterF->args()) {
         std::string name = options.ForCBE ? "_" : "";
-        name.append(get_tcg_context()->temps[CallConvArgArray.at(i)].name);
+        name.append(s.temps[CallConvArgArray.at(i)].name);
         A.setName(name);
         ++i;
       }
@@ -5694,7 +5706,7 @@ llvm_t<MT, MinSize>::CreateAllocaForGlobal(TranslateContext &TC,
                                            bool InitializeFromEnv) {
   llvm::AllocaInst *res =
       IRB.CreateAlloca(TypeOfTCGGlobal(glb), nullptr,
-                       std::string(get_tcg_context()->temps[glb].name));
+                       std::string(s.temps[glb].name));
 
   if (InitializeFromEnv) {
     llvm::MDNode *Metadata = AliasScopeMetadata;
@@ -5718,11 +5730,15 @@ llvm::Value *llvm_t<MT, MinSize>::CPUStateGlobalPointer(IRBuilderTy &IRB,
 
   llvm::IntegerType *GlbTy = TypeOfTCGGlobal(glb);
 
-  struct TCGTemp *base_tmp = get_tcg_context()->temps[glb].mem_base;
+#if 0
+  struct TCGTemp *base_tmp = s.temps[glb].mem_base;
   if (unlikely(!base_tmp || temp_idx(base_tmp) != tcg_env_index))
     return nullptr;
+#else
+  assert(glb != tcg_env_index);
+#endif
 
-  unsigned Off = get_tcg_context()->temps[glb].mem_offset;
+  unsigned Off = s.temps[glb].mem_offset;
 
   llvm::Value *Env = GetEnv(IRB);
 
@@ -5752,11 +5768,17 @@ llvm::Value *llvm_t<MT, MinSize>::BuildCPUStatePointer(IRBuilderTy &IRB,
 
   llvm::IntegerType *GlbTy = TypeOfTCGGlobal(glb);
 
-  struct TCGTemp *base_tmp = get_tcg_context()->temps[glb].mem_base;
-  if (unlikely(!base_tmp || temp_idx(base_tmp) != tcg_env_index))
-    return nullptr;
+#if 0
+  struct TCGTemp *base_tmp = s.temps[glb].mem_base;
 
-  unsigned Off = get_tcg_context()->temps[glb].mem_offset;
+  auto amsg = [&](void) -> std::string { return std::to_string(glb); };
+  aassert_msg(base_tmp, amsg);
+  aassert_msg(temp_idx(base_tmp) != tcg_env_index, amsg);
+#else
+  assert(glb != tcg_env_index);
+#endif
+
+  unsigned Off = s.temps[glb].mem_offset;
 
   llvm::SmallVector<llvm::Value *, 4> Indices;
   if (llvm::Value *res = llvm::getNaturalGEPWithOffset(
@@ -6038,7 +6060,7 @@ llvm_t<MT, MinSize>::TranslateFunction(const function_t &f) {
               if (glb == tcg_stack_pointer_index) {
                 llvm::Value *ReturnedSP = IRB.CreateExtractValue(
                     Ret, llvm::ArrayRef<unsigned>(i),
-                    get_tcg_context()->temps[glb].name + std::string("_"));
+                    s.temps[glb].name + std::string("_"));
 
                 llvm::StoreInst *SI = IRB.CreateStore(
                     ReturnedSP, BuildCPUStatePointer(IRB, GetEnv(IRB), glb));
@@ -6051,7 +6073,7 @@ llvm_t<MT, MinSize>::TranslateFunction(const function_t &f) {
 
                  RetValues.at(Idx) = IRB.CreateExtractValue(
                      Ret, llvm::ArrayRef<unsigned>(i),
-                     get_tcg_context()->temps[glb].name + std::string("_"));
+                     s.temps[glb].name + std::string("_"));
               } else {
                 ;
               }
@@ -6067,7 +6089,7 @@ llvm_t<MT, MinSize>::TranslateFunction(const function_t &f) {
                 RetValues.begin(),
                 RetValues.end(), init,
                 [&](llvm::Value *res, llvm::Value *Val) -> llvm::Value * {
-                  std::string nm = std::string("_ret_") + get_tcg_context()->temps[CallConvRetArray.at(j)].name + std::string("_");
+                  std::string nm = std::string("_ret_") + s.temps[CallConvRetArray.at(j)].name + std::string("_");
 
                   return IRB.CreateInsertValue(res,
                                                Val,
@@ -7006,7 +7028,7 @@ int llvm_t<MT, MinSize>::RenameFunctionLocals(void) {
     if (glb == 0xff)
       continue;
 
-    const char *nm = get_tcg_context()->temps[glb].name;
+    const char *nm = s.temps[glb].name;
     for (llvm::User *UU : U->users()) {
       if (llvm::isa<llvm::LoadInst>(UU))
         UU->setName(nm + std::string("_"));
@@ -7750,10 +7772,8 @@ int llvm_t<MT, MinSize>::TranslateBasicBlock(TranslateContext &TC) {
     if (unlikely(ForAddrMatch))
       tcg.dump_ops(stderr);
 
-    TCGContext *s = get_tcg_context();
-
-    TempAllocaVec.resize(s->nb_temps);
-    LabelVec.resize(s->nb_labels);
+    TempAllocaVec.resize(s.nb_temps);
+    LabelVec.resize(s.nb_labels);
 
     std::fill(TempAllocaVec.begin(),
               TempAllocaVec.end(),
@@ -7768,7 +7788,7 @@ int llvm_t<MT, MinSize>::TranslateBasicBlock(TranslateContext &TC) {
     //
     {
       TCGOp *op;
-      QTAILQ_FOREACH(op, &s->ops, link) {
+      QTAILQ_FOREACH(op, &s.ops, link) {
         TCGOpcode opc = op->opc;
 
         int nb_oargs, nb_iargs;
@@ -8277,7 +8297,7 @@ int llvm_t<MT, MinSize>::TranslateBasicBlock(TranslateContext &TC) {
 
           llvm::Value *Val = IRB.CreateExtractValue(
               Ret, llvm::ArrayRef<unsigned>(i),
-              get_tcg_context()->temps[glb].name + std::string("_"));
+              s.temps[glb].name + std::string("_"));
 
           set(Val, glb);
         }
@@ -8711,8 +8731,8 @@ int llvm_t<MT, MinSize>::TranslateBasicBlock(TranslateContext &TC) {
       //assert(Ret->getType()->isIntegerTy(128));
       assert(Ret->getType()->isStructTy());
       {
-        llvm::Value *X = IRB.CreateExtractValue(Ret, 0, get_tcg_context()->temps[CallConvRetArray.at(0)].name + std::string("_"));
-        llvm::Value *Y = IRB.CreateExtractValue(Ret, 1, get_tcg_context()->temps[CallConvRetArray.at(1)].name + std::string("_"));
+        llvm::Value *X = IRB.CreateExtractValue(Ret, 0, s.temps[CallConvRetArray.at(0)].name + std::string("_"));
+        llvm::Value *Y = IRB.CreateExtractValue(Ret, 1, s.temps[CallConvRetArray.at(1)].name + std::string("_"));
 
         set(X, CallConvRetArray.at(0));
         set(Y, CallConvRetArray.at(1));
@@ -8725,11 +8745,11 @@ int llvm_t<MT, MinSize>::TranslateBasicBlock(TranslateContext &TC) {
       {
         llvm::Value *X =
             IRB.CreateTrunc(Ret, IRB.getInt64Ty(),
-                            get_tcg_context()->temps[CallConvRetArray.at(0)].name + std::string("_"));
+                            s.temps[CallConvRetArray.at(0)].name + std::string("_"));
 
         llvm::Value *Y = IRB.CreateTrunc(
             IRB.CreateLShr(Ret, IRB.getIntN(128, 64)), IRB.getInt64Ty(),
-            get_tcg_context()->temps[CallConvRetArray.at(1)].name + std::string("_"));
+            s.temps[CallConvRetArray.at(1)].name + std::string("_"));
 
         set(X, CallConvRetArray.at(0));
         set(Y, CallConvRetArray.at(1));
@@ -8739,11 +8759,11 @@ int llvm_t<MT, MinSize>::TranslateBasicBlock(TranslateContext &TC) {
       {
         llvm::Value *X =
             IRB.CreateTrunc(Ret, IRB.getInt32Ty(),
-                            get_tcg_context()->temps[CallConvRetArray.at(0)].name + std::string("_"));
+                            s.temps[CallConvRetArray.at(0)].name + std::string("_"));
 
         llvm::Value *Y = IRB.CreateTrunc(
             IRB.CreateLShr(Ret, IRB.getInt64(32)), IRB.getInt32Ty(),
-            get_tcg_context()->temps[CallConvRetArray.at(1)].name + std::string("_"));
+            s.temps[CallConvRetArray.at(1)].name + std::string("_"));
 
 #ifdef TARGET_WORDS_BIGENDIAN
         set(X, CallConvRetArray.at(1));
@@ -9133,9 +9153,9 @@ BOOST_PP_REPEAT(BOOST_PP_INC(TARGET_NUM_REG_ARGS), __THUNK, void)
             assert(Ret->getType()->isStructTy());
             {
               llvm::Value *X = IRB.CreateExtractValue(
-                  Ret, 0, get_tcg_context()->temps[CallConvRetArray.at(0)].name + std::string("_"));
+                  Ret, 0, s.temps[CallConvRetArray.at(0)].name + std::string("_"));
               llvm::Value *Y = IRB.CreateExtractValue(
-                  Ret, 1, get_tcg_context()->temps[CallConvRetArray.at(1)].name + std::string("_"));
+                  Ret, 1, s.temps[CallConvRetArray.at(1)].name + std::string("_"));
 
               set(X, CallConvRetArray.at(0));
               set(Y, CallConvRetArray.at(1));
@@ -9148,7 +9168,7 @@ BOOST_PP_REPEAT(BOOST_PP_INC(TARGET_NUM_REG_ARGS), __THUNK, void)
 
             for (unsigned j = 0; j < CallConvRetArray.size(); ++j) {
               llvm::Value *X = IRB.CreateExtractValue(
-                  Ret, j, get_tcg_context()->temps[CallConvRetArray.at(j)].name + std::string("_"));
+                  Ret, j, s.temps[CallConvRetArray.at(j)].name + std::string("_"));
               set(X, CallConvRetArray.at(j));
             }
 #elif defined(TARGET_MIPS32) || defined(TARGET_I386)
@@ -9156,11 +9176,11 @@ BOOST_PP_REPEAT(BOOST_PP_INC(TARGET_NUM_REG_ARGS), __THUNK, void)
             {
               llvm::Value *X = IRB.CreateTrunc(
                   Ret, IRB.getInt32Ty(),
-                  get_tcg_context()->temps[CallConvRetArray.at(0)].name + std::string("_"));
+                  s.temps[CallConvRetArray.at(0)].name + std::string("_"));
 
               llvm::Value *Y = IRB.CreateTrunc(
                   IRB.CreateLShr(Ret, IRB.getInt64(32)), IRB.getInt32Ty(),
-                  get_tcg_context()->temps[CallConvRetArray.at(1)].name + std::string("_"));
+                  s.temps[CallConvRetArray.at(1)].name + std::string("_"));
 
 #ifdef TARGET_WORDS_BIGENDIAN
               set(X, CallConvRetArray.at(1));
@@ -9192,7 +9212,7 @@ BOOST_PP_REPEAT(BOOST_PP_INC(TARGET_NUM_REG_ARGS), __THUNK, void)
 
                   llvm::Value *Val =
                       IRB.CreateExtractValue(Ret, llvm::ArrayRef<unsigned>(i),
-                                             get_tcg_context()->temps[glb].name + std::string("_"));
+                                             s.temps[glb].name + std::string("_"));
 
                   set(Val, glb);
                 }
@@ -9443,7 +9463,7 @@ BOOST_PP_REPEAT(BOOST_PP_INC(TARGET_NUM_REG_ARGS), __THUNK, void)
       llvm::Value *retVal = std::accumulate(
           glbv.begin(), glbv.end(), init,
           [&](llvm::Value *res, unsigned glb) -> llvm::Value * {
-            std::string nm = std::string("_ret_") + get_tcg_context()->temps[glb].name + std::string("_");
+            std::string nm = std::string("_ret_") + s.temps[glb].name + std::string("_");
 
             return IRB.CreateInsertValue(res,
                                          get(glb),
@@ -9553,8 +9573,6 @@ int llvm_t<MT, MinSize>::TranslateTCGOps(llvm::BasicBlock *ExitBB,
   //
   llvm::AllocaInst *const BorrowAlloca = TC.CarryAlloca;
   llvm::AllocaInst *const CarryAlloca = BorrowAlloca;
-
-  TCGContext *const s = get_tcg_context();
 
   const bb_t bb = basic_block_of_index(TC.BBIdx, ICFG);
 
@@ -9711,7 +9729,7 @@ int llvm_t<MT, MinSize>::TranslateTCGOps(llvm::BasicBlock *ExitBB,
 #define out_bits()                                                             \
   ({                                                                           \
     unsigned __n = __out_bits();                                               \
-    assert(__n == bitsOfTCGType(s->temps[temp_idx(output_arg(0))].type));      \
+    assert(__n == bitsOfTCGType(s.temps[temp_idx(output_arg(0))].type));      \
     __n;                                                                       \
   })
 
@@ -9871,10 +9889,10 @@ int llvm_t<MT, MinSize>::TranslateTCGOps(llvm::BasicBlock *ExitBB,
           set(insertThreadPointerInlineAsm(IRB), dst);
           return;
         case ASMOFF_ENV_lladdr:
-          set(get(&s->temps[tcg_lladdr_index]), dst);
+          set(get(&s.temps[tcg_lladdr_index]), dst);
           return;
         case ASMOFF_ENV_llval:
-          set(get(&s->temps[tcg_llval_index]), dst);
+          set(get(&s.temps[tcg_llval_index]), dst);
           return;
         case ASMOFF_ENV_error_code:
           break;
@@ -9909,10 +9927,10 @@ int llvm_t<MT, MinSize>::TranslateTCGOps(llvm::BasicBlock *ExitBB,
         switch (off) {
 #if defined(TARGET_MIPS32) || defined(TARGET_MIPS64)
         case ASMOFF_ENV_lladdr:
-          set(get(input_arg(0)), &s->temps[tcg_lladdr_index]);
+          set(get(input_arg(0)), &s.temps[tcg_lladdr_index]);
           return;
         case ASMOFF_ENV_llval:
-          set(get(input_arg(0)), &s->temps[tcg_llval_index]);
+          set(get(input_arg(0)), &s.temps[tcg_llval_index]);
           return;
         case ASMOFF_ENV_error_code:
           break;
@@ -10138,7 +10156,7 @@ int llvm_t<MT, MinSize>::TranslateTCGOps(llvm::BasicBlock *ExitBB,
 #define BREAK() do { curr_op_nm = nullptr; goto out; } while (false)
 #define TODO() goto do_todo
 
-  op = s->ops.tqh_first;
+  op = s.ops.tqh_first;
   assert(op);
 
   /* TCGOpcode */ opc = op->opc;
@@ -10271,7 +10289,7 @@ int llvm_t<MT, MinSize>::TranslateTCGOps(llvm::BasicBlock *ExitBB,
 
     llvm::Function *pFunc = this->our_helper_table.at(Number);
 
-    const tcg_helper_t &Helper = helpers.lookup(HelperInfo, op, IsCOFF);
+    const tcg_helper_t &Helper = helpers.lookup(s, HelperInfo, op, IsCOFF);
 
     if (!pFunc) {
       llvm::Function &Func = Helper.CloneInto(*Module);
@@ -10373,7 +10391,7 @@ int llvm_t<MT, MinSize>::TranslateTCGOps(llvm::BasicBlock *ExitBB,
       std::vector<unsigned> glbv;
       explode_tcg_global_set(glbv, (Helper.Analysis.InGlbs | Helper.Analysis.OutGlbs) & ~PinnedEnvGlbs);
       for (unsigned glb : glbv) {
-        llvm::StoreInst *SI = IRB.CreateStore(get(&s->temps[glb]), BuildCPUStatePointer(IRB, Env, glb));
+        llvm::StoreInst *SI = IRB.CreateStore(get(&s.temps[glb]), BuildCPUStatePointer(IRB, Env, glb));
         SI->setMetadata(llvm::LLVMContext::MD_alias_scope, AliasScopeMetadata);
       }
     }
@@ -10405,7 +10423,7 @@ int llvm_t<MT, MinSize>::TranslateTCGOps(llvm::BasicBlock *ExitBB,
             TypeOfTCGGlobal(glb), BuildCPUStatePointer(IRB, Env, glb));
         LI->setMetadata(llvm::LLVMContext::MD_alias_scope, AliasScopeMetadata);
 
-        set(LI, &s->temps[glb]);
+        set(LI, &s.temps[glb]);
       }
     }
 

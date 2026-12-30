@@ -5,6 +5,10 @@
 #include <memory>
 #include <utility>
 
+struct TCGContext;
+struct CPUState;
+struct TCGTemp;
+
 namespace jove {
 
 struct tcg_helpers_t;
@@ -26,19 +30,27 @@ struct tiny_code_generator_private_t;
 struct tiny_code_generator_base_t {
   typedef std::function<const void *(uint64_t)> g2h_t;
 
-  struct context_t {
+  struct jctx_t {
     terminator_info_t ti{};
     uint64_t end_pc = UINT64_MAX;
+    g2h_t g2h = [](uint64_t) -> void * { return NULL; };
   };
 
-  std::pair<unsigned, terminator_info_t> do_translate(context_t &,
-                                                      g2h_t g2h,
+  struct CPUState *pcs = nullptr;
+  struct TCGContext *ps = nullptr;
+
+  std::pair<unsigned, terminator_info_t> do_translate(jctx_t &,
                                                       uint64_t pc,
                                                       uint64_t pc_end);
 
   tiny_code_generator_base_t();
+  ~tiny_code_generator_base_t();
+
+  tiny_code_generator_base_t(tiny_code_generator_base_t &&) = delete;
   tiny_code_generator_base_t(const tiny_code_generator_base_t &) = delete;
-  tiny_code_generator_base_t(tiny_code_generator_base_t &&) {}
+
+  tiny_code_generator_base_t &operator=(tiny_code_generator_base_t &&) = delete;
+  tiny_code_generator_base_t &operator=(const tiny_code_generator_base_t &) = delete;
 
   void dump_ops(FILE *);
 
@@ -63,20 +75,25 @@ struct tcg_t : public tiny_code_generator_base_t {
   translate(B::cached::type<extra_t> &cb,
             uint64_t pc,
             uint64_t pc_end = 0) {
-    tiny_code_generator_base_t::context_t ctx;
-    g2h_t g2h = std::bind(&tcg_t::g2h_, this, &cb,
-                          std::placeholders::_1);
+    tiny_code_generator_base_t::jctx_t jctx;
 
-    return this->do_translate(ctx, g2h, pc, pc_end);
+    g2h_t g2h = std::bind(&tcg_t::g2h_, this, &cb, std::placeholders::_1);
+    jctx.g2h = g2h;
+
+    return this->do_translate(jctx, pc, pc_end);
   }
 
-  tcg_t() {}
+  tcg_t() = default;
 
+  template <typename other_extra_t>
+  tcg_t(tcg_t<other_extra_t> &&) = delete;
   template <typename other_extra_t>
   tcg_t(const tcg_t<other_extra_t> &) = delete;
 
   template <typename other_extra_t>
-  tcg_t(tcg_t<other_extra_t> &&other) {}
+  tcg_t &operator=(tcg_t<other_extra_t> &&) = delete;
+  template <typename other_extra_t>
+  tcg_t &operator=(tcg_t<other_extra_t> &) = delete;
 };
 
 }

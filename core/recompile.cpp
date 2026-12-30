@@ -1432,7 +1432,6 @@ void recompiler_t<MT, MinSize>::worker(invalidated_t *const pInvalidated,
     llvm_t<MT, MinSize> llvm(jv,
                              *bin_llvm_options,
                              analyzer_options,
-                             tcg,
                              helpers,
                              disas, locator());
 

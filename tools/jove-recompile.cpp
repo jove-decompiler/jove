@@ -184,7 +184,9 @@ JOVE_REGISTER_TOOL("recompile", RecompileTool);
 
 int RecompileTool::Run(void) {
   disas_t disas;
-  tcg_t<typename llvm_t<IsToolMT, IsToolMinSize>::section_extra_t> tcg;
+
+  {
+  tcg_t<> tcg;
 
   for (const std::string &PinnedGlobalName : opts.PinnedEnvGlbs) {
     int idx = tcg.tcg_index_of_named_global(PinnedGlobalName.c_str());
@@ -192,6 +194,7 @@ int RecompileTool::Run(void) {
       die("unknown global to pin: " + PinnedGlobalName);
 
     tcg_global_set_set(options.PinnedEnvGlbs, idx);
+  }
   }
 
   ConfigureVerbosity(options);
@@ -227,9 +230,9 @@ int RecompileTool::Run(void) {
   SafeLLVMContext SafeContext;
 
   analyzer_options_t analyzer_options = options.to_analyzer_options();
-  tcg_helpers_t helpers(tcg, SafeContext, analyzer_options);
+  tcg_helpers_t helpers(SafeContext, analyzer_options);
 
-  recompiler_t recompiler(jv, options, tcg, helpers, disas, locator());
+  recompiler_t recompiler(jv, options, helpers, disas, locator());
   return recompiler.go();
 }
 

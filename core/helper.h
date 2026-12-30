@@ -12,6 +12,7 @@ class Function;
 }
 
 struct TCGHelperInfo;
+struct TCGContext;
 
 namespace jove {
 
@@ -49,11 +50,11 @@ struct tcg_helpers_t {
 
   SafeLLVMContext &SafeContext;
 
-  template <typename extra_t>
-  tcg_helpers_t(tcg_t<extra_t> &tcg,
-                SafeLLVMContext &SafeContext,
+  tcg_helpers_t(SafeLLVMContext &SafeContext,
                 analyzer_options_t &options)
       : table{}, SafeContext(SafeContext), options(options) {
+    tcg_t<> tcg;
+
     const void *const *const special_helpers = tcg.special_helpers();
 
     Funcs.lookup_tb_ptr = special_helpers[0];
@@ -63,7 +64,7 @@ struct tcg_helpers_t {
   }
 
   const tcg_helper_t &
-  lookup(TCGHelperInfo &, void *Op /* FIXME */, bool IsCOFF);
+  lookup(struct TCGContext &, TCGHelperInfo &, void *Op /* FIXME */, bool IsCOFF);
 };
 
 }
