@@ -30,6 +30,7 @@ struct end_of_tool_exception {};
 
 class Tool : public VerboseThing {
 protected:
+  std::string hfilepath;
   FILE *hfilep = nullptr;
   FILE *tfilep = nullptr;
 
@@ -43,6 +44,7 @@ public: /* FIXME */
   } saved;
 
 public: /* FIXME */
+  llvm::cl::opt<bool> opt_Silent;
   llvm::cl::opt<bool> opt_Verbose;
   llvm::cl::alias opt_VerboseAlias;
   llvm::cl::opt<bool> opt_VeryVerbose;
@@ -80,6 +82,17 @@ public:
 /*protected*/ public:
   void OutputForHumansToFile(const char *);
   void ToolOutputToFile(const char *);
+
+  void Silence(void) {
+    this->hfilep = nullptr;
+  }
+  bool shouldBeSilent(void) const {
+    return this->opt_Silent;
+  }
+
+  const std::string &PathToOutputForHumans(void) {
+    return this->hfilepath;
+  }
 
   [[noreturn]] void die(const std::string &reason);
   void warn(const char *file, int line);

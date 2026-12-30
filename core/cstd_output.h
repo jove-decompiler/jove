@@ -5,7 +5,7 @@ namespace jove {
 
 template <bool MT = true>
 class CStdOutput final : public std::ostringstream {
-  FILE *const filep;
+  FILE *const filep = nullptr;
 public:
   CStdOutput(FILE *filep) : filep(filep) {}
 

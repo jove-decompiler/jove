@@ -203,6 +203,9 @@ int main(int argc, char **argv) {
         llvm::cl::ParseCommandLineOptions(argc, argv, Desc);
         tool->UpdateVerbosity();
 
+        if (tool->shouldBeSilent())
+          tool->Silence();
+
         if (!tool->opt_OutputForHumans.empty())
           tool->OutputForHumansToFile(tool->opt_OutputForHumans.c_str());
 
@@ -217,8 +220,14 @@ int main(int argc, char **argv) {
   // if we get here, an exception occurred. something *might* be in an undefined
   // state. At this point, behave as though `execve("/usr/bin/false")` occurred.
   //
-  jove::robust::write(STDERR_FILENO, msg.c_str(), msg.size());
+  if (msg.empty()) {
+    jove::robust::write(STDERR_FILENO, "empty exception message",
+                        sizeof("empty exception message"));
+  } else {
+    jove::robust::write(STDERR_FILENO, msg.c_str(), msg.size());
+  }
   char nl = '\n';
+
   jove::robust::write(STDERR_FILENO, &nl, 1);
 
   char *const crashp = getenv("JOVE_SLEEP_ON_CRASH");
@@ -246,6 +255,10 @@ Tool::Tool()
       tfilep(stderr),
 
       JoveCategory("Specific Options"),
+
+      opt_Silent("silent",
+                 llvm::cl::desc("Leave stdout/stderr undisturbed"),
+                 llvm::cl::cat(JoveCategory)),
 
       opt_Verbose("verbose", llvm::cl::desc("Print debugging messages"),
                   llvm::cl::cat(JoveCategory)),
@@ -284,6 +297,17 @@ Tool::Tool()
 {}
 
 Tool::~Tool() {
+  if (FILE* filep = this->hfilep) {
+    if (filep != stderr &&
+        filep != stdout)
+      fclose(filep);
+  }
+  if (FILE* filep = this->tfilep) {
+    if (filep != stderr &&
+        filep != stdout)
+      fclose(filep);
+  }
+
   cleanup_temp_dir();
 }
 
@@ -292,6 +316,8 @@ void Tool::UpdateVerbosity(void) {
 }
 
 void Tool::OutputForHumansToFile(const char *path) {
+  this->hfilepath = path;
+
   FILE *hfilep = fopen(path, "w");
   aassert(hfilep);
   this->hfilep = hfilep;

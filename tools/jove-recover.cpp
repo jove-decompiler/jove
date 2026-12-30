@@ -41,9 +41,6 @@ class RecoverTool : public JVTool<ToolKind::Standard> {
     cl::list<std::string> FunctionAtOff;
     cl::list<std::string> ABI;
 
-    cl::opt<std::string> HumanOutput;
-    cl::opt<bool> Silent;
-
     Cmdline(llvm::cl::OptionCategory &JoveCategory)
         : DynTarget(
               "dyn-target", cl::CommaSeparated,
@@ -73,16 +70,8 @@ class RecoverTool : public JVTool<ToolKind::Standard> {
               cl::cat(JoveCategory)),
 
           ABI("abi", cl::CommaSeparated, cl::value_desc("FuncBIdx,FIdx"),
-              cl::desc("Specified function is an ABI"), cl::cat(JoveCategory)),
-
-          HumanOutput("human-output",
-                      cl::desc("Print messages to the given file path"),
-                      cl::cat(JoveCategory)),
-
-          Silent("silent",
-                 cl::desc(
-                     "Leave the stdout/stderr of the application undisturbed"),
-                 cl::cat(JoveCategory)) {}
+              cl::desc("Specified function is an ABI"), cl::cat(JoveCategory))
+    {}
 
   } opts;
 
@@ -123,12 +112,6 @@ int RecoverTool::Run(void) {
   if (opts.ABI.size() > 0 && opts.ABI.size() != 2) {
     WithColor::error() << "-abi: invalid tuple\n";
     return 1;
-  }
-
-  if (!opts.Silent) {
-    if (!opts.HumanOutput.empty()) {
-      OutputForHumansToFile(opts.HumanOutput.c_str());
-    }
   }
 
   IgnoreCtrlC();

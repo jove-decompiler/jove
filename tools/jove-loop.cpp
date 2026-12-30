@@ -96,8 +96,6 @@ class LoopTool : public StatefulJVTool<ToolKind::Standard, binary_state_t, void,
     cl::opt<bool> ABICalls;
     cl::opt<bool> InlineHelpers;
     cl::opt<bool> RuntimeMT;
-    cl::opt<std::string> HumanOutput;
-    cl::opt<bool> Silent;
     cl::opt<bool> RunAsRoot;
     cl::alias RunAsRootAlias;
     cl::opt<bool> PreserveEnvironment;
@@ -271,15 +269,6 @@ class LoopTool : public StatefulJVTool<ToolKind::Standard, binary_state_t, void,
           RuntimeMT("rtmt", cl::desc("Runtime thread model"),
                     cl::cat(JoveCategory), cl::init(true)),
 
-          HumanOutput("human-output",
-                      cl::desc("Print messages to the given file path"),
-                      cl::cat(JoveCategory)),
-
-          Silent("silent",
-                 cl::desc(
-                     "Leave the stdout/stderr of the application undisturbed"),
-                 cl::cat(JoveCategory)),
-
           RunAsRoot("superuser",
                     cl::desc("Run the given command as the superuser"),
                     cl::cat(JoveCategory)),
@@ -397,9 +386,6 @@ int LoopTool::Run(void) {
   aassert(SetAutomaticReaping(false));
 
   int rc;
-
-  if (!opts.Silent && !opts.HumanOutput.empty())
-    OutputForHumansToFile(opts.HumanOutput.c_str());
 
   fs::create_directories(jove_dir());
 
@@ -596,9 +582,9 @@ run:
               Arg(opts.Stderr);
             }
 
-            if (!opts.HumanOutput.empty()) {
+            if (!PathToOutputForHumans().empty()) {
               Arg("--human-output");
-              Arg(opts.HumanOutput);
+              Arg(PathToOutputForHumans());
             }
 
             if (!opts.ForeignLibs)

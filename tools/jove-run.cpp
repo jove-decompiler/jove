@@ -86,8 +86,6 @@ struct RunTool : public StatefulJVTool<ToolKind::Standard, binary_state_t, void,
     cl::opt<std::string> ChangeDirectory;
     cl::opt<bool> ForeignLibs;
     cl::alias ForeignLibsAlias;
-    cl::opt<std::string> HumanOutput;
-    cl::opt<bool> Silent;
     cl::opt<std::string> Group;
     cl::alias GroupAlias;
     cl::opt<std::string> User;
@@ -161,15 +159,6 @@ struct RunTool : public StatefulJVTool<ToolKind::Standard, binary_state_t, void,
 
           ForeignLibsAlias("x", cl::desc("Exe only. Alias for --foreign-libs."),
                            cl::aliasopt(ForeignLibs), cl::cat(JoveCategory)),
-
-          HumanOutput("human-output",
-                      cl::desc("Print messages to the given file path"),
-                      cl::cat(JoveCategory)),
-
-          Silent("silent",
-                 cl::desc(
-                     "Leave the stdout/stderr of the application undisturbed"),
-                 cl::cat(JoveCategory)),
 
           Group("group", cl::desc("Run as given group"),
                 cl::cat(JoveCategory)),
@@ -263,9 +252,6 @@ static const std::array<int, 4> ToRedirect = {
 
 int RunTool::Run(void) {
   aassert(SetAutomaticReaping(false));
-
-  if (!opts.HumanOutput.empty())
-    OutputForHumansToFile(opts.HumanOutput.c_str());
 
   const bool WillChroot = !(opts.NoChroot || opts.ForeignLibs);
   const bool LivingDangerously = !WillChroot && !opts.ForeignLibs;

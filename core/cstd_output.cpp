@@ -6,8 +6,9 @@ namespace jove {
 
 template <bool MT>
 CStdOutput<MT>::~CStdOutput() noexcept {
-  FILE *filep = this->filep;
-  assert(filep);
+  FILE *const filep = this->filep;
+  if (!filep)
+    return;
 
   const int saved_errno = errno;
   auto s = view();
