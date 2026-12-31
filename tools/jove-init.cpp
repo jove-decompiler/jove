@@ -16,6 +16,8 @@
 #include <boost/graph/topological_sort.hpp>
 #include <boost/range/adaptor/reversed.hpp>
 
+#include <tbb/parallel_for.h>
+
 #include <llvm/Support/FormatVariadic.h>
 #include <llvm/Support/WithColor.h>
 
@@ -253,8 +255,11 @@ int InitTool::Run(void) {
   tcg_t<> tcg;
   disas_t disas;
   explorer_t<false, IsToolMinSize> explorer(disas, GetVerbosityLevel());
-  auto worker =
-      [&](unsigned BIdx) -> void {
+
+  block_signals([&] {
+    jv.clear(); /* point of no return */
+    init_binaries(N, jv_file, jv.Binaries);
+  oneapi::tbb::parallel_for(0u, N, [&](unsigned BIdx) {
         binary_base_t<false /* !MT */, IsToolMinSize> b(jv.get_segment_manager(), BIdx);
 
         //
@@ -344,12 +349,7 @@ int InitTool::Run(void) {
         }
 
         jv.Binaries.at(BIdx) = std::move(b);
-      };
-
-  block_signals([&] {
-    jv.clear(); /* point of no return */
-    init_binaries(N, jv_file, jv.Binaries);
-    mt::for_n(worker, N);
+      });
 
     jv.Binaries.at(0).IsExecutable = true;
     jv.Binaries.at(1).IsDynamicLinker = true;
