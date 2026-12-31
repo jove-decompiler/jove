@@ -1,5 +1,5 @@
 diff --git a/cmake/sanitize.cmake b/cmake/sanitize.cmake
-index d07b3298..818f57ca 100644
+index d07b3298..489d52c0 100644
 --- a/cmake/sanitize.cmake
 +++ b/cmake/sanitize.cmake
 @@ -7,37 +7,37 @@
@@ -28,11 +28,16 @@ index d07b3298..818f57ca 100644
  
  string(MAKE_C_IDENTIFIER ${TBB_SANITIZE_OPTION} FLAG_DISPLAY_NAME)
  check_cxx_compiler_flag(${TBB_SANITIZE_OPTION} ${FLAG_DISPLAY_NAME})
- if (NOT ${FLAG_DISPLAY_NAME})
-     message(FATAL_ERROR
-     "${TBB_SANITIZE_OPTION} is not supported by compiler ${CMAKE_CXX_COMPILER_ID}:${CMAKE_CXX_COMPILER_VERSION}, "
-     "please try another compiler or omit TBB_SANITIZE variable")
- endif()
+-if (NOT ${FLAG_DISPLAY_NAME})
+-    message(FATAL_ERROR
+-    "${TBB_SANITIZE_OPTION} is not supported by compiler ${CMAKE_CXX_COMPILER_ID}:${CMAKE_CXX_COMPILER_VERSION}, "
+-    "please try another compiler or omit TBB_SANITIZE variable")
+-endif()
++#if (NOT ${FLAG_DISPLAY_NAME})
++#message(FATAL_ERROR
++#"${TBB_SANITIZE_OPTION} is not supported by compiler ${CMAKE_CXX_COMPILER_ID}:${CMAKE_CXX_COMPILER_VERSION}, "
++#"please try another compiler or omit TBB_SANITIZE variable")
++#endif()
  
  set(TBB_TESTS_ENVIRONMENT ${TBB_TESTS_ENVIRONMENT}
      "TSAN_OPTIONS=suppressions=${CMAKE_CURRENT_SOURCE_DIR}/cmake/suppressions/tsan.suppressions"
@@ -42,10 +47,10 @@ index d07b3298..818f57ca 100644
  set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} ${TBB_SANITIZE_OPTION}")
  set(CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS} ${TBB_SANITIZE_OPTION}")
 diff --git a/src/tbb/governor.cpp b/src/tbb/governor.cpp
-index 4b417b40..9cebc708 100644
+index 5a54e698..d505dd9b 100644
 --- a/src/tbb/governor.cpp
 +++ b/src/tbb/governor.cpp
-@@ -157,41 +157,46 @@ static void get_stack_attributes(std::uintptr_t& stack_base, std::size_t& stack_
+@@ -175,41 +175,46 @@ static void get_stack_attributes(std::uintptr_t& stack_base, std::size_t& stack_
      stack_size = fallback_stack_size;
  #if __TBB_USE_WINAPI
      NT_TIB* pteb = (NT_TIB*)NtCurrentTeb();
@@ -61,17 +66,16 @@ index 4b417b40..9cebc708 100644
  
      // Points to the lowest addressable byte of a stack.
      void* stack_limit = nullptr;
- #if __linux__ && !__bg__
+ #if __linux__ && !__bg__ && !defined(HAS_SANITIZE_ADDRESS)
      size_t np_stack_size = 0;
      pthread_attr_t np_attr_stack;
      if (0 == pthread_getattr_np(pthread_self(), &np_attr_stack)) {
          if (0 == pthread_attr_getstack(&np_attr_stack, &stack_limit, &np_stack_size)) {
--            __TBB_ASSERT( &stack_limit > stack_limit, "stack size must be positive" );
 +#if __has_feature(address_sanitizer)
 +          if (!(&stack_limit > stack_limit))
-+            np_stack_size = 1u << 15;
++            np_stack_size = 1u << 15; /* XXX */
 +#else
-+          __TBB_ASSERT( &stack_limit > stack_limit, "stack size must be positive" );
+             __TBB_ASSERT( &stack_limit > stack_limit, "stack size must be positive" );
 +#endif
              if (np_stack_size > 0)
                  stack_size = np_stack_size;
